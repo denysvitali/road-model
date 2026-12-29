@@ -103,7 +103,7 @@ impl Painter {
             let is_board = rng.f32() < 0.25;
             let light = Light::random(rng);
             // Small signs are the hard and common case.
-            let (low, high) = if is_board { (16.0, 170.0) } else { (10.0, 130.0) };
+            let (low, high): (f32, f32) = if is_board { (16.0, 170.0) } else { (10.0, 130.0) };
             let height = low * (high / low).powf(rng.f32().powf(1.3));
             let x = rng.f32() * SIDE as f32;
             let mut y = rng.f32() * SIDE as f32 * 0.9;
