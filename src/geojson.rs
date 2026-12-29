@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use crate::locate::Located;
 use crate::track::Pose;
 
 /// The driven line in pieces, and a point per frame.
@@ -28,6 +29,32 @@ pub fn track(poses: &[Pose]) -> Value {
         )
     });
     json!({ "type": "FeatureCollection", "features": lines.chain(points).collect::<Vec<_>>() })
+}
+
+pub struct Sign<'a> {
+    pub id: &'a str,
+    pub class: &'a str,
+    /// When the car last saw it, in seconds of video.
+    pub time: f64,
+    pub at: Located,
+}
+
+pub fn signs(signs: &[Sign]) -> Value {
+    let features = signs.iter().map(|Sign { id, class, time, at }| {
+        feature(
+            json!({ "type": "Point", "coordinates": [round(at.longitude, 7), round(at.latitude, 7)] }),
+            json!({
+                "kind": "sign",
+                "id": id,
+                "class": class,
+                "time_s": round(*time, 3),
+                "std_m": round(at.std, 2),
+                "misfit": round(at.misfit, 2),
+                "height_m": round(at.height, 1),
+            }),
+        )
+    });
+    json!({ "type": "FeatureCollection", "features": features.collect::<Vec<_>>() })
 }
 
 fn feature(geometry: Value, properties: Value) -> Value {
