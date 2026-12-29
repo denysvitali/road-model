@@ -1,10 +1,13 @@
 //! Pictures of signs to paste into training images.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use fastrand::Rng;
 use resvg::{tiny_skia, usvg};
+
+use crate::kinds::{self, Kind};
 
 /// Longest side of a sprite, pixels.
 const SIDE: u32 = 256;
@@ -74,18 +77,22 @@ fn render(svg: &str) -> Result<Sprite> {
     Ok(Sprite::new(&map))
 }
 
-/// All SVG files of a folder.
-pub fn load(folder: &Path) -> Result<Vec<Sprite>> {
-    let mut sprites = Vec::new();
+/// The SVG files of a folder by the kind of sign. `maxspeed.50-2.svg` is the second picture of
+/// `maxspeed:50`.
+pub fn load(folder: &Path) -> Result<Vec<(Kind, Vec<Sprite>)>> {
+    let mut signs: BTreeMap<Kind, Vec<Sprite>> = BTreeMap::new();
     for entry in std::fs::read_dir(folder).with_context(|| format!("read {}", folder.display()))? {
         let path = entry?.path();
         if path.extension().is_some_and(|e| e == "svg") {
+            let name = path.file_stem().and_then(|n| n.to_str()).context("odd file name")?;
+            let kind = kinds::find(&name.split('-').next().unwrap_or(name).replace('.', ":"));
+            let kind = kind.with_context(|| format!("{} is of no known kind", path.display()))?;
             let svg = std::fs::read_to_string(&path)?;
-            sprites.push(render(&svg).with_context(|| format!("draw {}", path.display()))?);
+            signs.entry(kind).or_default().push(render(&svg).with_context(|| format!("draw {}", path.display()))?);
         }
     }
-    ensure!(!sprites.is_empty(), "no SVG files in {}", folder.display());
-    Ok(sprites)
+    ensure!(!signs.is_empty(), "no SVG files in {}", folder.display());
+    Ok(signs.into_iter().collect())
 }
 
 /// A sign of one of the usual shapes with a made-up symbol. It teaches what signs look like

@@ -10,7 +10,8 @@ use burn::tensor::Device;
 use serde::{Deserialize, Serialize};
 
 use crate::follow::{Followed, Frame};
-use crate::judge::{Crop, Judge, verdict};
+use crate::judge::{Crop, Judge, Verdict, verdict};
+use crate::kinds::{self, Kind};
 use crate::locate::{Located, PixelBox};
 use crate::model::Finder;
 use crate::track::Pose;
@@ -57,35 +58,56 @@ impl Boxes {
     }
 
     pub fn frames<'a>(&self, poses: &'a [Pose]) -> Vec<Frame<'a>> {
-        let boxes = |pose: &Pose| self.0.get(&video::millis(pose.time)).cloned();
-        poses.iter().filter_map(|pose| Some(Frame { pose, boxes: boxes(pose)? })).collect()
+        poses.iter().filter_map(|pose| Some(Frame::new(pose, self.0.get(&video::millis(pose.time))?))).collect()
     }
 }
 
-/// Has the judge look at each view of each sign, and its verdict replace the finder's score.
-pub fn judge(path: &Path, judge: &Judge, signs: &mut [Sign]) -> Result<()> {
+/// Something the finder saw, perhaps in several frames.
+pub struct Candidate {
+    sign: Followed,
+    /// How likely it is a sign.
+    score: f32,
+    kind: Option<Kind>,
+    /// Milliseconds and box in each frame that shows it.
+    views: Vec<(u64, PixelBox)>,
+}
+
+/// With the finder's best score for now.
+pub fn candidates(followed: Vec<Followed>, frames: &[Frame]) -> Vec<Candidate> {
+    let candidate = |sign: Followed| {
+        let boxes = sign.0.iter().map(|&(frame, i)| (frames[frame].pose.time, frames[frame].boxes[i]));
+        let score = boxes.clone().map(|(_, (_, score))| score).fold(0.0, f32::max);
+        let views = boxes.map(|(time, (pixels, _))| (video::millis(time), pixels)).collect();
+        Candidate { sign, score, kind: None, views }
+    };
+    followed.into_iter().map(candidate).collect()
+}
+
+/// Has the judge look at each view of each candidate, and its verdict replace the finder's score.
+pub fn judge(path: &Path, judge: &Judge, candidates: &mut [Candidate]) -> Result<()> {
     let device = Device::flex();
     let mut boxes: BTreeMap<u64, Vec<(usize, PixelBox)>> = BTreeMap::new();
-    for (i, sign) in signs.iter().enumerate() {
-        for (ms, pixels) in &sign.views {
+    for (i, candidate) in candidates.iter().enumerate() {
+        for (ms, pixels) in &candidate.views {
             boxes.entry(*ms).or_default().push((i, *pixels));
         }
     }
-    let mut logits = vec![Vec::new(); signs.len()];
+    let mut opinions: Vec<Vec<_>> = candidates.iter().map(|_| Vec::new()).collect();
     video::read_frames(
         path,
         |time| boxes.contains_key(&video::millis(time)),
         |time, image| {
             let here = &boxes[&video::millis(time)];
             let crops: Vec<_> = here.iter().map(|(_, pixels)| Crop::new(&image, pixels)).collect();
-            for ((sign, _), logit) in here.iter().zip(judge.look(&crops, &device)) {
-                logits[*sign].push(logit);
+            for ((candidate, _), opinion) in here.iter().zip(judge.look(&crops, &device)) {
+                opinions[*candidate].push(opinion);
             }
             Ok(())
         },
     )?;
-    for (sign, logits) in signs.iter_mut().zip(logits) {
-        sign.score = verdict(&logits);
+    for (candidate, opinions) in candidates.iter_mut().zip(opinions) {
+        let Verdict { sign, kind } = verdict(&opinions);
+        (candidate.score, candidate.kind) = (sign, kind);
     }
     Ok(())
 }
@@ -95,27 +117,22 @@ pub struct Sign {
     pub time: f64,
     pub at: Located,
     pub score: f32,
+    pub kind: Option<Kind>,
     pub views: Vec<(u64, PixelBox)>,
 }
 
-/// Signs with a place on the map.
-pub fn signs(followed: &[Followed], frames: &[Frame]) -> Vec<Sign> {
-    let mut signs: Vec<_> = followed
-        .iter()
-        .filter_map(|sign| {
-            let scores = sign.0.iter().map(|&(frame, i)| frames[frame].boxes[i].1);
-            Some(Sign {
-                time: frames[sign.0.last()?.0].pose.time,
-                at: sign.locate(frames)?,
-                score: scores.fold(0.0, f32::max),
-                views: sign
-                    .0
-                    .iter()
-                    .map(|&(frame, i)| (video::millis(frames[frame].pose.time), frames[frame].boxes[i].0))
-                    .collect(),
-            })
+/// Those that can be put on the map. What a sign says tells its size, and that its distance.
+pub fn place(candidates: &[Candidate], frames: &[Frame]) -> Vec<Sign> {
+    let place = |Candidate { sign, score, kind, views }: &Candidate| {
+        Some(Sign {
+            time: frames[sign.0.last()?.0].pose.time,
+            at: sign.locate(frames, kind.and_then(kinds::height))?,
+            score: *score,
+            kind: *kind,
+            views: views.clone(),
         })
-        .collect();
+    };
+    let mut signs: Vec<_> = candidates.iter().filter_map(place).collect();
     signs.sort_by(|a, b| a.time.total_cmp(&b.time));
     signs
 }

@@ -56,6 +56,7 @@ pub fn signs(signs: &[Sign]) -> Value {
                 "std_m": round(at.std, 2),
                 "misfit": round(at.misfit, 2),
                 "height_m": round(at.height, 1),
+                "size_m": at.size.map(|side| round(side, 2)),
                 "views": views.iter().map(|(ms, b)| json!({ "ms": ms, "box": b.map(|v| round(v, 1)) })).collect::<Vec<_>>(),
                 "score": score.map(|s| round(f64::from(s), 2)),
             }),

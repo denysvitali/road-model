@@ -3,7 +3,7 @@
 Finds street signs and road markings in drive videos and puts them on the map, to enrich
 [fsdviz](https://github.com/denysvitali/fsdviz). All Rust, including training.
 
-**Now:** finds signs in Tesla dashcam video and puts them on the map, but not yet what they say. Road markings come next.
+**Now:** finds signs in Tesla dashcam video, reads the common ones and puts them on the map. It still misses about half. Road markings come next.
 
 ```sh
 mise install
@@ -29,6 +29,6 @@ Videos must be fragmented MP4 with H.264 and [Tesla's telemetry](https://github.
 - [x] Hand-checked test stretches: city, main road, motorway, tunnel
 - [x] Sign finder, small enough to train on a CPU
 - [x] Follow signs from frame to frame, and judge them by all their views
-- [ ] Tell signs apart
+- [x] Tell signs apart
 - [ ] Paint model
 - [ ] Match to OSM roads, export GeoJSON and import into fsdviz

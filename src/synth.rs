@@ -7,6 +7,7 @@ use fastrand::Rng;
 use image::RgbImage;
 
 use crate::art::{self, Sprite};
+use crate::kinds::{self, Kind};
 use crate::locate::PixelBox;
 use crate::model::shared;
 
@@ -23,6 +24,12 @@ pub struct Background {
     pub unsure: Vec<PixelBox>,
     /// Real signs in it.
     pub signs: Vec<PixelBox>,
+}
+
+/// A sign in a training picture, and what it says if we know.
+pub struct Placed {
+    pub pixels: PixelBox,
+    pub kind: Option<Kind>,
 }
 
 /// Pieces of real frames by what is in them.
@@ -58,7 +65,7 @@ impl fmt::Display for Backgrounds {
 pub struct Scene {
     /// Rows of RGB, 0..=1.
     pub pixels: Vec<[f32; 3]>,
-    pub signs: Vec<PixelBox>,
+    pub signs: Vec<Placed>,
     pub unsure: Vec<PixelBox>,
 }
 
@@ -72,8 +79,8 @@ impl Scene {
     /// With its signs framed, to look at.
     pub fn framed(&self) -> RgbImage {
         let mut image = self.to_image();
-        for [x, y, w, h] in &self.signs {
-            let (left, top, right, bottom) = (*x as u32, *y as u32, (x + w) as u32, (y + h) as u32);
+        for [x, y, w, h] in self.signs.iter().map(|s| s.pixels) {
+            let (left, top, right, bottom) = (x as u32, y as u32, (x + w) as u32, (y + h) as u32);
             let frame = (left..=right).flat_map(|x| [(x, top), (x, bottom)]);
             for (x, y) in frame.chain((top..=bottom).flat_map(|y| [(left, y), (right, y)])) {
                 image.put_pixel(x.min(SIDE as u32 - 1), y.min(SIDE as u32 - 1), image::Rgb([0, 255, 0]));
@@ -84,7 +91,7 @@ impl Scene {
 }
 
 pub struct Painter {
-    signs: Vec<Sprite>,
+    signs: Vec<(Kind, Vec<Sprite>)>,
     invented: Vec<Sprite>,
     boards: Vec<Sprite>,
     backgrounds: Backgrounds,
@@ -92,7 +99,7 @@ pub struct Painter {
 }
 
 impl Painter {
-    pub fn new(signs: Vec<Sprite>, backgrounds: Backgrounds, seed: u64) -> Result<Self> {
+    pub fn new(signs: Vec<(Kind, Vec<Sprite>)>, backgrounds: Backgrounds, seed: u64) -> Result<Self> {
         let mut rng = Rng::with_seed(seed);
         let invented = (0..INVENTED).map(|_| art::invented(&mut rng)).collect::<Result<_>>()?;
         let boards = (0..INVENTED).map(|_| art::board(&mut rng)).collect::<Result<_>>()?;
@@ -117,10 +124,14 @@ impl Painter {
             }
             let stack = if is_board { 1 } else { [1, 1, 1, 2, 2, 3][rng.usize(..6)] };
             for _ in 0..stack {
-                let pool = match is_board {
-                    true => &self.boards,
-                    false if rng.bool() => &self.invented,
-                    false => &self.signs,
+                // Every kind as often as any other, however many pictures it has.
+                let (kind, pool) = match is_board {
+                    true => (kinds::find("direction"), &self.boards),
+                    false if rng.f32() < 0.3 => (None, &self.invented),
+                    false => {
+                        let (kind, pool) = &self.signs[rng.usize(..self.signs.len())];
+                        (Some(*kind), pool)
+                    }
                 };
                 let sprite = &pool[rng.usize(..pool.len())];
                 // The back of a sign, or a blank plate, is no sign.
@@ -128,12 +139,12 @@ impl Painter {
                 let found = paste(&mut scene.pixels, sprite, x, y, &shape, &light, blank);
                 if let Some(found) = found {
                     // What it covers is no longer there to find.
-                    let hidden = |sign: &PixelBox| shared(sign, &found) > 0.4 * sign[2] * sign[3];
+                    let hidden = |Placed { pixels, .. }: &Placed| shared(pixels, &found) > 0.4 * pixels[2] * pixels[3];
                     let (gone, left): (Vec<_>, Vec<_>) = scene.signs.into_iter().partition(hidden);
-                    scene.unsure.extend(gone);
+                    scene.unsure.extend(gone.iter().map(|sign| sign.pixels));
                     scene.signs = left;
                     if blank.is_none() {
-                        scene.signs.push(found);
+                        scene.signs.push(Placed { pixels: found, kind });
                     }
                 }
                 y += height * (1.03 + 0.15 * rng.f32());
@@ -167,6 +178,7 @@ fn cut(background: &Background, rng: &mut Rng) -> Scene {
             .collect::<Vec<_>>()
     };
     let (signs, unsure) = (shift(&background.signs), shift(&background.unsure));
+    let signs = signs.into_iter().map(|pixels| Placed { pixels, kind: None }).collect();
     Scene { pixels, signs, unsure }
 }
 

@@ -1,12 +1,17 @@
 //! Follows signs from frame to frame. Boxes belong together if one thing standing still can
 //! explain them all, given how the car moved.
 
-use crate::locate::{Located, PixelBox, fit, locate};
+use crate::locate::{Height, Located, PixelBox, Source, fit, locate};
+use crate::model::shared;
 use crate::track::Pose;
 
 /// A sign has to start with this score. Fainter boxes only continue one. Low, because the judge
 /// sorts out what isn't one.
 const START: f32 = 0.2;
+/// Weight of the finder's doubt about a box against how badly it fits.
+const DOUBT: f64 = 1.5;
+/// Share of a box inside a surer one from which it is just a part of that.
+const PART: f64 = 0.7;
 /// Views that disagree more than this are of different things.
 const MAX_MISFIT: f64 = 1.6;
 /// How far the car may go without seeing a sign again, metres and frames.
@@ -22,6 +27,19 @@ pub struct Frame<'a> {
     pub boxes: Vec<(PixelBox, f32)>,
 }
 
+impl<'a> Frame<'a> {
+    /// Without boxes that are parts of others. They come best first.
+    pub fn new(pose: &'a Pose, all: &[(PixelBox, f32)]) -> Self {
+        let mut boxes: Vec<(PixelBox, f32)> = Vec::new();
+        for (b, score) in all {
+            if boxes.iter().all(|(surer, _)| shared(surer, b) < PART * b[2] * b[3]) {
+                boxes.push((*b, *score));
+            }
+        }
+        Self { pose, boxes }
+    }
+}
+
 /// One sign: which box of which frame shows it, in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Followed(pub Vec<(usize, usize)>);
@@ -31,8 +49,9 @@ impl Followed {
         self.0.iter().map(|&(frame, i)| (frames[frame].pose, frames[frame].boxes[i].0)).collect()
     }
 
-    pub fn locate(&self, frames: &[Frame]) -> Option<Located> {
-        locate(&self.views(frames)).filter(plausible)
+    /// `height` as in [`locate`].
+    pub fn locate(&self, frames: &[Frame], height: Option<Height>) -> Option<Located> {
+        locate(&self.views(frames), Source::Finder, height).filter(plausible)
     }
 
     /// How badly one more box fits. `None` if it can't be the same sign.
@@ -43,7 +62,7 @@ impl Followed {
         let pixels = frames[frame].boxes[i].0;
         let stretch = ((pixels[2] / pixels[3]) / (w0 / h0)).ln().abs();
         views.push((frames[frame].pose, pixels));
-        let found = fit(&views).filter(plausible)?;
+        let found = fit(&views, Source::Finder, None).filter(plausible)?;
         (found.misfit <= MAX_MISFIT && stretch < 0.5).then_some(found.misfit + stretch)
     }
 }
@@ -70,10 +89,11 @@ pub fn follow(frames: &[Frame]) -> Vec<Followed> {
 
         let mut pairs = Vec::new();
         for (sign, followed) in open.iter().enumerate() {
-            for i in 0..frame.boxes.len() {
+            for (i, (_, score)) in frame.boxes.iter().enumerate() {
                 if let Some(cost) = followed.cost(frames, (at, i)) {
-                    // Of two that fit, the one with more behind it.
-                    pairs.push((cost - 0.1 * followed.0.len() as f64, sign, i));
+                    // Of two that fit, the surer box and the sign with more behind it.
+                    let doubt = 1.0 - f64::from(*score);
+                    pairs.push((cost + DOUBT * doubt - 0.1 * followed.0.len() as f64, sign, i));
                 }
             }
         }
@@ -128,7 +148,11 @@ mod tests {
                 let east = ground.to_local(pose.latitude, pose.longitude)[0];
                 let mut boxes: Vec<_> = signs.iter().map(|s| (view(*s, east), 0.9)).collect();
                 boxes.push(([600.0, 500.0, 40.0, 40.0], 0.9));
-                Frame { pose, boxes }
+                // Faint junk next to a sign, and a part of one, must not take its place.
+                let [x, y, w, h] = boxes[0].0;
+                boxes.push(([x + 0.15 * w, y - 0.1 * h, w, h], 0.2));
+                boxes.push(([x + 0.2 * w, y + 0.2 * h, 0.5 * w, 0.5 * h], 0.3));
+                Frame::new(pose, &boxes)
             })
             .collect();
         let found = follow(&frames);
@@ -137,7 +161,7 @@ mod tests {
         }
         let long = found.iter().filter(|s| s.0.len() > 1).count();
         assert_eq!(long, 2, "{found:?}");
-        let place = found[0].locate(&frames).unwrap();
+        let place = found[0].locate(&frames, None).unwrap();
         assert!((ground.to_local(place.latitude, place.longitude)[0] - 80.0).abs() < 0.1);
     }
 }

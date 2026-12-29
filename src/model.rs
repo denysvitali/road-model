@@ -9,7 +9,7 @@ use image::RgbImage;
 
 use crate::camera;
 use crate::locate::PixelBox;
-use crate::synth::{SIDE, Scene};
+use crate::synth::{Placed, SIDE, Scene};
 use crate::train::Learner;
 
 /// Pixels per output cell.
@@ -223,7 +223,7 @@ impl Batch {
                     batch.care[start + y * GRID + x] = 0.0;
                 }
             }
-            for sign in &scene.signs {
+            for Placed { pixels: sign, .. } in &scene.signs {
                 let [left, top, width, height] = sign.map(|v| v / CELL as f64);
                 let (cx, cy) = (left + width / 2.0, top + height / 2.0);
                 let middle = ((cx as usize).min(GRID - 1), (cy as usize).min(GRID - 1));
@@ -278,8 +278,12 @@ mod tests {
 
     #[test]
     fn a_perfect_answer_gives_back_the_boxes() {
-        let signs = vec![[40.0, 60.0, 30.0, 30.0], [41.0, 93.0, 28.0, 26.0], [200.0, 10.0, 12.0, 11.0]];
-        let scene = Scene { pixels: vec![[0.0; 3]; SIDE * SIDE], signs: signs.clone(), unsure: vec![] };
+        let signs = [[40.0, 60.0, 30.0, 30.0], [41.0, 93.0, 28.0, 26.0], [200.0, 10.0, 12.0, 11.0]];
+        let scene = Scene {
+            pixels: vec![[0.0; 3]; SIDE * SIDE],
+            signs: signs.iter().map(|&pixels| Placed { pixels, kind: None }).collect(),
+            unsure: vec![],
+        };
         let batch = Batch::new(&[scene]);
         let mut output: Vec<f32> =
             batch.heat.iter().map(|h| (h.clamp(0.001, 0.999) / (1.0 - h.clamp(0.001, 0.999))).ln()).collect();

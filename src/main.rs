@@ -5,6 +5,7 @@ mod evaluate;
 mod follow;
 mod geojson;
 mod judge;
+mod kinds;
 mod labels;
 mod locate;
 mod model;
@@ -27,6 +28,7 @@ use serde_json::Value;
 use crate::detect::Boxes;
 use crate::judge::Judge;
 use crate::labels::{Labels, Sign, View};
+use crate::locate::Source;
 use crate::train::Drive;
 
 /// Finds street signs and road markings in drive videos and puts them on the map.
@@ -79,6 +81,9 @@ enum Command {
         signs: PathBuf,
         #[arg(long, default_value_t = 20.0)]
         minutes: f64,
+        /// Go on from this model.
+        #[arg(long)]
+        from: Option<PathBuf>,
     },
     /// Find the signs of a video and put them on the map, as GeoJSON.
     Detect {
@@ -137,7 +142,7 @@ fn main() -> Result<()> {
                     seen.push((pose, *pixels));
                 }
                 let time = seen.iter().map(|(pose, _)| pose.time).fold(0.0, f64::max);
-                match locate::locate(&seen) {
+                match locate::locate(&seen, Source::Person, None) {
                     Some(at) => signs.push(geojson::Sign {
                         id: id.clone(),
                         class,
@@ -172,9 +177,9 @@ fn main() -> Result<()> {
             let backgrounds = train::backgrounds(&drives, 1.0)?;
             train::train(backgrounds, &signs, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
-        Command::TrainJudge { output, drives, signs, minutes } => {
+        Command::TrainJudge { output, drives, signs, minutes, from } => {
             let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
-            judge::train(&drives, &signs, &output, Duration::from_secs_f64(minutes * 60.0))?;
+            judge::train(&drives, &signs, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
         Command::Detect { video, model, output, judge, score, labels, boxes } => {
             let stretches = labels.map(|l| Labels::read(&l)).transpose()?.map(|l| l.stretches);
@@ -190,17 +195,18 @@ fn main() -> Result<()> {
             }
             let poses = video::read_track(&video)?;
             let frames = seen.frames(&poses);
-            let mut found = detect::signs(&follow::follow(&frames), &frames);
+            let mut candidates = detect::candidates(follow::follow(&frames), &frames);
             if let Some(judge) = judge {
-                detect::judge(&video, &Judge::load(&judge, &Device::flex())?, &mut found)?;
+                detect::judge(&video, &Judge::load(&judge, &Device::flex())?, &mut candidates)?;
             }
+            let mut found = detect::place(&candidates, &frames);
             found.retain(|sign| sign.score >= score);
             let signs: Vec<_> = found
                 .iter()
                 .enumerate()
                 .map(|(i, sign)| geojson::Sign {
                     id: format!("sign-{i}"),
-                    class: "sign",
+                    class: sign.kind.map_or("sign", |kind| kinds::KINDS[kind]),
                     time: sign.time,
                     at: sign.at,
                     score: Some(sign.score),

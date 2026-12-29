@@ -12,12 +12,28 @@ use crate::track::{LocalFrame, Pose};
 /// each other.
 const BEARING_STD: f64 = 0.0055;
 const POSITION_STD: f64 = 0.27;
-/// Noise of a box's height, in pixels and as a share of it.
-const SIZE_STD: (f64, f64) = (2.0, 0.04);
 /// Objects located worse than this are dropped, metres.
 const MAX_STD: f64 = 5.0;
 /// How far ahead to look for an object, metres.
 const RANGE: (f64, f64) = (3.0, 200.0);
+
+/// Who drew the boxes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    Person,
+    Finder,
+}
+
+impl Source {
+    /// Noise of the logarithm of a box's height.
+    fn size_std(self, height: f64) -> f64 {
+        match self {
+            Self::Person => (2.0 / height).hypot(0.04),
+            // Measured on the labelled signs, the same for small and large ones.
+            Self::Finder => 0.17,
+        }
+    }
+}
 
 /// Pixel box: left, top, width, height.
 pub type PixelBox = [f64; 4];
@@ -48,14 +64,14 @@ struct View {
 }
 
 impl View {
-    fn new(frame: LocalFrame, pose: &Pose, [left, top, width, height]: PixelBox) -> Self {
+    fn new(frame: LocalFrame, pose: &Pose, [left, top, width, height]: PixelBox, source: Source) -> Self {
         let heading = pose.heading_deg.to_radians();
         let cut = top <= 1.0 || top + height >= f64::from(camera::SIZE.1) - 1.0;
         Self {
             at: frame.to_local(pose.latitude, pose.longitude),
             heading: heading.sin_cos(),
             sight: (heading + camera::bearing(left + width / 2.0)).sin_cos(),
-            size: (!cut).then(|| (height.ln(), (SIZE_STD.0 / height).hypot(SIZE_STD.1))),
+            size: (!cut).then(|| (height.ln(), source.size_std(height))),
         }
     }
 
@@ -78,24 +94,30 @@ impl View {
     }
 }
 
-/// `None` if the views don't pin the object down, for example with just one of them.
-pub fn locate(views: &[(&Pose, PixelBox)]) -> Option<Located> {
-    fit(views).filter(|found| found.std <= MAX_STD)
+/// Height of an object in metres, and the noise of its logarithm.
+pub type Height = (f64, f64);
+
+/// `None` if the views don't pin the object down, for example with just one of them and no idea
+/// of its `height`.
+pub fn locate(views: &[(&Pose, PixelBox)], source: Source, height: Option<Height>) -> Option<Located> {
+    fit(views, source, height).filter(|found| found.std <= MAX_STD)
 }
 
 /// The best place for an object, however uncertain. `None` if there is none ahead of the car.
-pub fn fit(views: &[(&Pose, PixelBox)]) -> Option<Located> {
+pub fn fit(views: &[(&Pose, PixelBox)], source: Source, height: Option<Height>) -> Option<Located> {
     let (nearest, nearest_box) = views.last()?;
     let frame = LocalFrame::new(nearest.latitude, nearest.longitude);
-    let seen: Vec<_> = views.iter().map(|(pose, b)| View::new(frame, pose, *b)).collect();
-    let cost = |x: [f64; 3]| seen.iter().flat_map(|v| v.residuals(x)).map(|(r, _)| r * r).sum::<f64>();
+    let seen: Vec<_> = views.iter().map(|(pose, b)| View::new(frame, pose, *b, source)).collect();
+    // The third unknown is the logarithm of the height in pixels one metre away.
+    let usual = height.map(|(metres, std)| ((metres / camera::length(1.0, 1.0)).ln(), std));
+    let cost = |x: [f64; 3]| residuals(&seen, usual, x).map(|(r, _)| r * r).sum::<f64>();
 
     // Start from the best distance along the last sight line, then refine (Gauss-Newton).
     let last = seen.last()?;
     let start = (0..60).map(|i| {
         let distance = RANGE.0 * (RANGE.1 / RANGE.0).powf(f64::from(i) / 59.0);
         let point = [last.at[0] + distance * last.sight.0, last.at[1] + distance * last.sight.1];
-        let (mut sum, mut weights) = (0.0, 0.0);
+        let (mut sum, mut weights) = usual.map_or((0.0, 0.0), |(size, std)| (size / (std * std), 1.0 / (std * std)));
         for (view, (size, std)) in seen.iter().filter_map(|v| Some((v, v.size?))) {
             sum += (view.forward(point).max(0.1).ln() + size) / (std * std);
             weights += 1.0 / (std * std);
@@ -104,12 +126,12 @@ pub fn fit(views: &[(&Pose, PixelBox)]) -> Option<Located> {
     });
     let mut x = start.min_by(|a, b| cost(*a).total_cmp(&cost(*b)))?;
     for _ in 0..10 {
-        let (_, inverse, gradient) = normal_equations(&seen, x)?;
+        let (_, inverse, gradient) = normal_equations(&seen, usual, x)?;
         let step = [0, 1, 2].map(|i| (0..3).map(|k| inverse[i][k] * gradient[k]).sum::<f64>());
         x = [0, 1, 2].map(|i| x[i] - step[i]);
     }
 
-    let (count, covariance, _) = normal_equations(&seen, x)?;
+    let (count, covariance, _) = normal_equations(&seen, usual, x)?;
     let [[a, b, _], [_, c, _], _] = covariance;
     let std = ((a + c + (a - c).hypot(2.0 * b)) / 2.0).sqrt();
     let point = [x[0], x[1]];
@@ -130,13 +152,19 @@ pub fn fit(views: &[(&Pose, PixelBox)]) -> Option<Located> {
     })
 }
 
+/// Of all views, and of the size from the usual one.
+fn residuals(seen: &[View], usual: Option<(f64, f64)>, x: [f64; 3]) -> impl Iterator<Item = (f64, [f64; 3])> {
+    let size = usual.map(|(size, std)| ((x[2] - size) / std, [0.0, 0.0, 1.0 / std]));
+    seen.iter().flat_map(move |v| v.residuals(x)).chain(size)
+}
+
 /// Number of residuals, inverse of the information matrix, and gradient.
-fn normal_equations(seen: &[View], x: [f64; 3]) -> Option<(usize, [[f64; 3]; 3], [f64; 3])> {
+fn normal_equations(seen: &[View], usual: Option<(f64, f64)>, x: [f64; 3]) -> Option<(usize, [[f64; 3]; 3], [f64; 3])> {
     // The prior on size (e^±10 around its value) only matters if no box has one.
     let mut m = [[0.0; 3], [0.0; 3], [0.0, 0.0, 0.01]];
     let mut gradient = [0.0; 3];
     let mut count = 0;
-    for (r, d) in seen.iter().flat_map(|v| v.residuals(x)) {
+    for (r, d) in residuals(seen, usual, x) {
         count += 1;
         for i in 0..3 {
             gradient[i] += d[i] * r;
@@ -182,7 +210,7 @@ mod tests {
     }
 
     fn run(views: &[(Pose, PixelBox)]) -> Option<Located> {
-        locate(&views.iter().map(|(pose, b)| (pose, *b)).collect::<Vec<_>>())
+        locate(&views.iter().map(|(pose, b)| (pose, *b)).collect::<Vec<_>>(), Source::Person, None)
     }
 
     #[test]
@@ -205,6 +233,19 @@ mod tests {
             b[1] = 0.0;
         }
         assert!(run(&ahead).is_none());
+    }
+
+    #[test]
+    fn a_known_height_places_a_sign_seen_once() {
+        // `views` draws signs 960 pixels high at one metre.
+        let once = views([15.0, -4.0], &[0.0]);
+        let once: Vec<_> = once.iter().map(|(pose, b)| (pose, *b)).collect();
+        assert!(locate(&once, Source::Person, None).is_none());
+        let metres = camera::length(960.0, 1.0);
+        let found = locate(&once, Source::Person, Some((metres, 0.2))).unwrap();
+        let [east, north] = LocalFrame::new(46.0, 9.0).to_local(found.latitude, found.longitude);
+        assert!((east - 15.0).abs() < 0.1 && (north + 4.0).abs() < 0.1, "{east} {north}");
+        assert!(found.std > 2.0, "{}", found.std);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Training
 
-A [network of our own](../src/model.rs) marks the middle of each sign and its size. It may be generous: [follow.rs](../src/follow.rs) keeps what stands still while the car moves, and the [judge](../src/judge.rs), a second small network, looks closely at every view of what is left.
+A [network of our own](../src/model.rs) marks the middle of each sign and its size. It may be generous: [follow.rs](../src/follow.rs) keeps what stands still while the car moves, and the [judge](../src/judge.rs), a second small network, looks closely at every view of what is left and says what it is, or leaves that open. Its [kinds](../src/kinds.rs) often tell the size of a sign, and that helps to [place](../src/locate.rs) it.
 
 Everything about a drive is in one folder, for example `data/drive1`:
 
@@ -10,13 +10,13 @@ Everything about a drive is in one folder, for example `data/drive1`:
 | `labels.json` | [Test stretches](labels.md) and their signs. Training stays 15 s away from them |
 | `truth.geojson` | The same signs on the map, from `locate` |
 | `boxes.json` | All that a model saw, from `detect --boxes` |
-| `reviewed.json` | Which of these are signs, in the format of the labels without `stretches`. The class is `sign`, `none` for a look-alike or the back of a sign, or `unsure` |
+| `reviewed.json` | Which of these are signs, in the format of the labels without `stretches`. The class is the kind of sign or just `sign`, `none` for a look-alike or the back of a sign, or `unsure` |
 
 1. `train MODEL DRIVE...` pastes [sign graphics](../assets/signs), made-up signs and direction boards into the frames. `--preview FOLDER` shows such pictures.
 2. `detect --boxes` runs the model over the drives.
 3. Review the finds outside the test stretches. Motion alone can't decide this: reflectors and trees stand still too.
 4. `train --from MODEL` goes on with those.
-5. `train-judge MODEL DRIVE...` trains the judge on the same review. It takes 18 minutes.
+5. `train-judge MODEL DRIVE...` trains the judge on the same review, for about an hour.
 
 For a new drive, choose and label a test stretch before a model sees it.
 
@@ -42,4 +42,12 @@ With the judge, on both drives. The second one's test stretch is a village that 
 | All its finds, however faint | 43 | | |
 | + judge | 35 | 8 | 5 |
 
-A few signs more or less are within chance: the test sets are small. The judge can still win up to 8 signs. For more, the finder has to see them.
+| + judge that reads signs, fifth model | 32 | 11 | 12 |
+
+Of these 32, 22 are of the right kind. With the fourth model it is 33 located, 24 right, 11 false. A score of at least 0.9 leaves 29 located and 5 false. A few signs more or less are within chance: the test sets are small.
+
+What went wrong on the way:
+
+- The finder's boxes are 17 % off in height. Geometry that expects the care of a person rejects real signs.
+- Blurred views from afar must not count as much as clear ones.
+- Too many direction boards in training turn every blue sign into one.

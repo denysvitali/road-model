@@ -15,6 +15,7 @@ use fastrand::Rng;
 
 use crate::detect::Boxes;
 use crate::judge::{Crop, Crops};
+use crate::kinds::{self, Kind};
 use crate::labels::Labels;
 use crate::locate::PixelBox;
 use crate::model::{Batch, Finder, overlap, shared};
@@ -77,7 +78,8 @@ impl Drive {
                 let boxes = |of: &HashMap<u64, Vec<PixelBox>>| of.get(&ms).cloned().unwrap_or_default();
                 let (signs, others, unsure) =
                     (boxes(&self.known.signs), boxes(&self.known.others), boxes(&self.known.unsure));
-                crops.signs.extend(signs.iter().map(|b| Crop::new(&frame, b)));
+                let kinds = self.known.kinds.get(&ms).into_iter().flatten();
+                crops.signs.extend(signs.iter().zip(kinds).map(|(b, kind)| (Crop::new(&frame, b), *kind)));
                 crops.others.extend(others.iter().map(|b| Crop::new(&frame, b)));
                 let mut faint: Vec<_> = self.seen.iter().filter_map(|s| s.0.get(&ms)).flatten().collect();
                 faint.retain(|(b, score)| {
@@ -96,6 +98,8 @@ impl Drive {
 #[derive(Default)]
 struct Known {
     signs: HashMap<u64, Vec<PixelBox>>,
+    /// What the signs say, in the same order.
+    kinds: HashMap<u64, Vec<Option<Kind>>>,
     /// They look like signs, but aren't.
     others: HashMap<u64, Vec<PixelBox>>,
     unsure: HashMap<u64, Vec<PixelBox>>,
@@ -113,6 +117,12 @@ impl Known {
             };
             for view in &sign.views {
                 group.entry(view.ms).or_default().push(view.pixels);
+            }
+            if !matches!(sign.class.as_str(), "none" | "unsure") {
+                let kind = kinds::find(&sign.class);
+                for view in &sign.views {
+                    known.kinds.entry(view.ms).or_default().push(kind);
+                }
             }
         }
         for (ms, boxes) in &seen.0 {
