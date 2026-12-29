@@ -4,11 +4,11 @@ The test set, in `data/labels.json`. It stays private, like the footage.
 
 ```json
 {
-  "stretches": [[48.0, 97.0]],
+  "stretches": [[10.0, 60.0]],
   "signs": [
     { "id": "stop-a", "class": "stop", "views": [
-      { "ms": 48475, "box": [919.9, 408.6, 42.7, 44.5] },
-      { "ms": 51475, "box": [1151.9, 289.6, 92.7, 109.1] }
+      { "ms": 12000, "box": [800, 420, 30, 30] },
+      { "ms": 13000, "box": [900, 380, 60, 60] }
     ] }
   ]
 }

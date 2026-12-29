@@ -21,8 +21,9 @@ Videos must be fragmented MP4 with H.264 and [Tesla's telemetry](https://github.
 
 - [x] Read video and telemetry, smooth the track
 - [x] Calibrate the camera from the footage
-- [x] Track objects over several frames and locate them, with an error estimate
+- [x] Locate a sign from its boxes in several frames, with an error estimate
 - [x] Scoring tool
 - [ ] Hand-checked test stretches: city, main road, motorway, tunnel
 - [ ] Sign and paint models, small enough to train on a CPU
+- [ ] Follow detections from frame to frame
 - [ ] Match to OSM roads, export GeoJSON and import into fsdviz
