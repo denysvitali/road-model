@@ -7,6 +7,7 @@ use burn::tensor::activation::{log_sigmoid, relu, sigmoid};
 use burn::tensor::{Device, Tensor, TensorData};
 use image::RgbImage;
 
+use crate::camera;
 use crate::locate::PixelBox;
 use crate::synth::{SIDE, Scene};
 
@@ -89,7 +90,7 @@ impl Finder {
     /// Signs with their score, best first.
     pub fn find(&self, image: &RgbImage, threshold: f32, device: &Device) -> Vec<(PixelBox, f32)> {
         let width = image.width() as usize / MULTIPLE * MULTIPLE;
-        let height = image.height() as usize / MULTIPLE * MULTIPLE;
+        let height = image.height().min(camera::LOWEST) as usize / MULTIPLE * MULTIPLE;
         let mut data = vec![0.0; 3 * width * height];
         for (i, value) in data.iter_mut().enumerate() {
             let (channel, at) = (i / (width * height), i % (width * height));

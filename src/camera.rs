@@ -6,6 +6,9 @@ use anyhow::{Result, ensure};
 
 pub const SIZE: (u32, u32) = (1280, 960);
 
+/// Below this row there is only the road and the car's own bonnet.
+pub const LOWEST: u32 = 800;
+
 /// The point the car drives towards on a straight, level road. From the direction of motion.
 const CENTRE: [f64; 2] = [645.0, 488.0];
 /// Focal length × camera height, in pixels × metres. From road texture that moves as far as the

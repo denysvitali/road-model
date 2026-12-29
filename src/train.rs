@@ -18,7 +18,7 @@ use crate::labels::Labels;
 use crate::locate::PixelBox;
 use crate::model::{Batch, Finder, overlap};
 use crate::synth::{BACKGROUND, Background, Backgrounds, Painter};
-use crate::{art, video};
+use crate::{art, camera, video};
 
 /// Pictures per step, split among the threads.
 const BATCH: usize = 16;
@@ -31,8 +31,6 @@ const SUSPICIOUS: f32 = 0.35;
 const ANYWHERE: usize = 2;
 /// Time between lines of the log and saved models.
 const REPORT: Duration = Duration::from_secs(20);
-/// Below this are the car's own bonnet and the road, pixels.
-const LOWEST: u32 = 800;
 
 /// What a person said about things in the training frames, by milliseconds.
 #[derive(Default)]
@@ -89,7 +87,7 @@ pub fn backgrounds(path: &Path, labels: &Labels, known: &Known, every: usize) ->
             let ms = video::millis(time);
             let boxes = |of: &HashMap<u64, Vec<PixelBox>>| of.get(&ms).cloned().unwrap_or_default();
             let (signs, others, unsure) = (boxes(&known.signs), boxes(&known.others), boxes(&known.unsure));
-            let (right, bottom) = (frame.width() - BACKGROUND, LOWEST - BACKGROUND);
+            let (right, bottom) = (frame.width() - BACKGROUND, camera::LOWEST - BACKGROUND);
             let cut = |x: u32, y: u32| {
                 let shift = |boxes: &[PixelBox]| {
                     boxes.iter().map(|[l, t, w, h]| [l - f64::from(x), t - f64::from(y), *w, *h]).collect()

@@ -15,6 +15,7 @@ On the test stretches, 46 signs with a place on the map:
 | --- | --- | --- | --- |
 | Made-up signs only, 25 min | 20 | 56 | 2.3 m |
 | + 25 real signs and 192 look-alikes, 30 min | 21 | 31 | 2.2 m |
+| + 63 real signs and 307 look-alikes, 90 min more | 23 | 32 | 1.5 m |
 | Perfect boxes, for comparison | 43 | 1 | |
 
-Of the 182 labelled boxes, the second model finds 127 at a score of 0.2 and 60 at 0.5.
+Of the 182 labelled boxes, the three models find 87, 103 and 115 at a score of 0.3, and 50, 60 and 74 at 0.5. A few signs more or less on the map are within chance: the test set is small.
