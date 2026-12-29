@@ -1,0 +1,7 @@
+/target
+# Private: footage, frames and anything located from them (see CLAUDE.md)
+/data
+*.mp4
+*.geojson
+*.gpkg
+.env

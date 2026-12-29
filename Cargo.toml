@@ -1,0 +1,11 @@
+[package]
+name = "road-model"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+openh264 = "0.9"
+serde_json = "1"
