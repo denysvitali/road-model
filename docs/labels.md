@@ -1,6 +1,6 @@
 # Labels
 
-The test set, in `data/labels.json`. It stays private, like the footage.
+The test set, in `labels.json` of each [drive](training.md). It stays private, like the footage.
 
 ```json
 {

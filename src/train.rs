@@ -1,7 +1,7 @@
 //! Trains the sign finder on synthetic signs in real frames.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
@@ -27,14 +27,37 @@ const LEARNING_RATE: f64 = 2e-3;
 const MARGIN: f64 = 15.0;
 /// Score from which something nobody reviewed might be a sign.
 const SUSPICIOUS: f32 = 0.35;
-/// Random pieces per frame.
-const ANYWHERE: usize = 2;
+/// Below this speed there is a lot to see and it keeps changing, metres per second.
+const SLOW: f64 = 20.0;
+/// Random pieces per frame there, and the chance of one elsewhere.
+const STREET: usize = 5;
+const MOTORWAY: f32 = 0.5;
 /// Time between lines of the log and saved models.
 const REPORT: Duration = Duration::from_secs(20);
 
+/// A folder with everything about one drive.
+pub struct Drive {
+    video: PathBuf,
+    /// Test stretches to stay away from.
+    labels: Labels,
+    known: Known,
+}
+
+impl Drive {
+    /// Needs `video.mp4` and `labels.json`. `reviewed.json` and `boxes.json` go together.
+    pub fn read(folder: &Path) -> Result<Self> {
+        let labels = Labels::read(&folder.join("labels.json"))?;
+        let known = match folder.join("reviewed.json") {
+            path if path.exists() => Known::new(&Labels::read(&path)?, &Boxes::read(&folder.join("boxes.json"))?),
+            _ => Known::default(),
+        };
+        Ok(Self { video: folder.join("video.mp4"), labels, known })
+    }
+}
+
 /// What a person said about things in the training frames, by milliseconds.
 #[derive(Default)]
-pub struct Known {
+struct Known {
     signs: HashMap<u64, Vec<PixelBox>>,
     /// They look like signs, but aren't.
     others: HashMap<u64, Vec<PixelBox>>,
@@ -43,7 +66,7 @@ pub struct Known {
 
 impl Known {
     /// Reviewed finds of an earlier model, and all that it saw. What nobody reviewed is unsure.
-    pub fn new(reviewed: &Labels, seen: &Boxes) -> Self {
+    fn new(reviewed: &Labels, seen: &Boxes) -> Self {
         let mut known = Self::default();
         for sign in &reviewed.signs {
             let group = match sign.class.as_str() {
@@ -70,18 +93,28 @@ impl Known {
 }
 
 /// Pieces of the frames that aren't near a test stretch: some anywhere, and one around each
-/// thing we know.
-pub fn backgrounds(path: &Path, labels: &Labels, known: &Known, every: usize) -> Result<Backgrounds> {
-    ensure!(!labels.stretches.is_empty(), "no test stretches to stay away from");
+/// thing we know. `share` of them all.
+pub fn backgrounds(drives: &[Drive], share: f64) -> Result<Backgrounds> {
     let mut rng = Rng::with_seed(1);
     let mut pieces = Backgrounds::default();
-    let mut count = 0;
+    for drive in drives {
+        cut(drive, share, &mut rng, &mut pieces)?;
+    }
+    ensure!(!pieces.anywhere.is_empty(), "no frames outside the test stretches");
+    Ok(pieces)
+}
+
+fn cut(Drive { video, labels, known }: &Drive, share: f64, rng: &mut Rng, pieces: &mut Backgrounds) -> Result<()> {
+    ensure!(!labels.stretches.is_empty(), "{}: no test stretches to stay away from", video.display());
+    let poses = video::read_track(video)?;
+    let slow: HashSet<_> =
+        poses.iter().filter(|pose| pose.telemetry.speed_mps < SLOW).map(|pose| video::millis(pose.time)).collect();
+    let mut chance = Rng::with_seed(2);
     video::read_frames(
-        path,
+        video,
         |time| {
             let test = labels.stretches.iter().any(|[from, to]| (from - MARGIN..to + MARGIN).contains(&time));
-            count += usize::from(!test);
-            !test && count % every == 0
+            !test && chance.f64() < share
         },
         |time, frame| {
             let ms = video::millis(time);
@@ -95,7 +128,8 @@ pub fn backgrounds(path: &Path, labels: &Labels, known: &Known, every: usize) ->
                 let image = image::imageops::crop_imm(&frame, x, y, BACKGROUND, BACKGROUND).to_image();
                 Background { image, signs: shift(&signs), unsure: shift(&unsure) }
             };
-            for _ in 0..ANYWHERE {
+            let pieces_anywhere = if slow.contains(&ms) { STREET } else { usize::from(rng.f32() < MOTORWAY) };
+            for _ in 0..pieces_anywhere {
                 pieces.anywhere.push(cut(rng.u32(..right), rng.u32(..bottom)));
             }
             for (boxes, group) in [(&signs, &mut pieces.signs), (&others, &mut pieces.others)] {
@@ -110,9 +144,7 @@ pub fn backgrounds(path: &Path, labels: &Labels, known: &Known, every: usize) ->
             }
             Ok(())
         },
-    )?;
-    ensure!(!pieces.anywhere.is_empty(), "no frames outside the test stretches");
-    Ok(pieces)
+    )
 }
 
 pub fn load(path: &Path, device: &Device) -> Result<Finder> {

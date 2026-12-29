@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use crate::detect::Boxes;
 use crate::labels::{Labels, Sign, View};
+use crate::train::Drive;
 
 /// Finds street signs and road markings in drive videos and puts them on the map.
 #[derive(Parser)]
@@ -47,12 +48,13 @@ enum Command {
     Locate { video: PathBuf, labels: PathBuf, output: PathBuf },
     /// Compare found signs with the located labels, within the labelled stretches.
     Score { labels: PathBuf, truth: PathBuf, found: PathBuf },
-    /// Train the sign finder on a video, except near the labelled stretches.
+    /// Train the sign finder on drives, except near their test stretches.
     Train {
-        video: PathBuf,
-        labels: PathBuf,
         /// Where to save the model.
         output: PathBuf,
+        /// Folders with a video and its labels, see docs/training.md.
+        #[arg(required = true)]
+        drives: Vec<PathBuf>,
         /// Folder with SVG pictures of signs.
         #[arg(long, default_value = "assets/signs")]
         signs: PathBuf,
@@ -61,12 +63,6 @@ enum Command {
         /// Go on from this model.
         #[arg(long)]
         from: Option<PathBuf>,
-        /// Reviewed finds of an earlier model, as labels: `sign`, `none` or `unsure`.
-        #[arg(long, requires = "boxes")]
-        reviewed: Option<PathBuf>,
-        /// All that this model saw, from `detect --boxes`.
-        #[arg(long, requires = "reviewed")]
-        boxes: Option<PathBuf>,
         /// Write some training pictures to this folder instead.
         #[arg(long)]
         preview: Option<PathBuf>,
@@ -144,22 +140,17 @@ fn main() -> Result<()> {
             };
             println!("{}", score::score(&read(&truth)?, &read(&found)?, &Labels::read(&labels)?.stretches)?);
         }
-        Command::Train { video, labels, output, signs, minutes, from, reviewed, boxes, preview } => {
-            let labels = Labels::read(&labels)?;
-            let known = match (reviewed, boxes) {
-                (Some(reviewed), Some(boxes)) => train::Known::new(&Labels::read(&reviewed)?, &Boxes::read(&boxes)?),
-                _ => train::Known::default(),
-            };
+        Command::Train { output, drives, signs, minutes, from, preview } => {
+            let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
             if let Some(folder) = preview {
                 std::fs::create_dir_all(&folder)?;
-                let mut painter =
-                    synth::Painter::new(art::load(&signs)?, train::backgrounds(&video, &labels, &known, 60)?, 3)?;
+                let mut painter = synth::Painter::new(art::load(&signs)?, train::backgrounds(&drives, 0.03)?, 3)?;
                 for i in 0..48 {
                     painter.scene().to_image().save(folder.join(format!("{i:02}.jpg")))?;
                 }
                 return Ok(());
             }
-            let backgrounds = train::backgrounds(&video, &labels, &known, 1)?;
+            let backgrounds = train::backgrounds(&drives, 1.0)?;
             train::train(backgrounds, &signs, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
         Command::Detect { video, model, output, labels, boxes } => {

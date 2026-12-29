@@ -9,10 +9,10 @@ Finds street signs and road markings in drive videos and puts them on the map, t
 mise install
 mise exec -- cargo run --release -- track drive.mp4 track.geojson   # open in QGIS
 mise exec -- cargo run --release -- frames drive.mp4 data/frames --from 60 --to 90
-mise exec -- cargo run --release -- locate drive.mp4 data/labels.json data/truth.geojson
-mise exec -- cargo run --release -- train drive.mp4 data/labels.json data/signs.model
+mise exec -- cargo run --release -- locate data/drive1/video.mp4 data/drive1/labels.json data/drive1/truth.geojson
+mise exec -- cargo run --release -- train data/signs.model data/drive1
 mise exec -- cargo run --release -- detect drive.mp4 data/signs.model found.geojson
-mise exec -- cargo run --release -- score data/labels.json data/truth.geojson found.geojson
+mise exec -- cargo run --release -- score data/drive1/labels.json data/drive1/truth.geojson found.geojson
 ```
 
 [Training](docs/training.md) · [Labels](docs/labels.md) · [Camera](src/camera.rs)
