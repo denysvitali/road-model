@@ -27,6 +27,11 @@ pub fn height(y: f64, forward: f64) -> f64 {
     HEIGHT + (CENTRE[1] - y) / FOCAL * forward
 }
 
+/// Metres that `pixels` span on something `forward` metres ahead.
+pub fn length(pixels: f64, forward: f64) -> f64 {
+    pixels / FOCAL * forward
+}
+
 /// Metres to the right and ahead of the camera where a pixel meets a flat road.
 /// `None` at or above the horizon.
 #[expect(dead_code, reason = "for road markings, next")]

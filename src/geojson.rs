@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::locate::Located;
+use crate::locate::{Located, PixelBox};
 use crate::track::Pose;
 
 /// The driven line in pieces, and a point per frame.
@@ -31,16 +31,21 @@ pub fn track(poses: &[Pose]) -> Value {
     json!({ "type": "FeatureCollection", "features": lines.chain(points).collect::<Vec<_>>() })
 }
 
+/// A sign from a person's labels or from the finder.
 pub struct Sign<'a> {
-    pub id: &'a str,
+    pub id: String,
     pub class: &'a str,
     /// When the car last saw it, in seconds of video.
     pub time: f64,
     pub at: Located,
+    /// Of the finder, 0 to 1.
+    pub score: Option<f32>,
+    /// Milliseconds and box in each frame that shows it, to look it up in the video.
+    pub views: Vec<(u64, PixelBox)>,
 }
 
 pub fn signs(signs: &[Sign]) -> Value {
-    let features = signs.iter().map(|Sign { id, class, time, at }| {
+    let features = signs.iter().map(|Sign { id, class, time, at, score, views }| {
         feature(
             json!({ "type": "Point", "coordinates": [round(at.longitude, 7), round(at.latitude, 7)] }),
             json!({
@@ -51,6 +56,8 @@ pub fn signs(signs: &[Sign]) -> Value {
                 "std_m": round(at.std, 2),
                 "misfit": round(at.misfit, 2),
                 "height_m": round(at.height, 1),
+                "views": views.iter().map(|(ms, b)| json!({ "ms": ms, "box": b.map(|v| round(v, 1)) })).collect::<Vec<_>>(),
+                "score": score.map(|s| round(f64::from(s), 2)),
             }),
         )
     });

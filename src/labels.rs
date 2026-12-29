@@ -16,7 +16,8 @@ const TIME_TOLERANCE: f64 = 0.02;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Labels {
-    /// From and to, in seconds. Every readable sign in between is labelled.
+    /// From and to, in seconds. Every readable sign in between is labelled. None for training.
+    #[serde(default)]
     pub stretches: Vec<[f64; 2]>,
     pub signs: Vec<Sign>,
 }
@@ -46,7 +47,6 @@ impl Labels {
 
     fn parse(text: &str) -> Result<Self> {
         let labels: Self = serde_json::from_str(text)?;
-        ensure!(!labels.stretches.is_empty(), "no stretches");
         ensure!(labels.stretches.iter().all(|[from, to]| from < to), "a stretch ends before it starts");
         let mut ids = HashSet::new();
         for sign in &labels.signs {

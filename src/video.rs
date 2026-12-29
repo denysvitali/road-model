@@ -28,6 +28,11 @@ pub fn read_track(path: &Path) -> Result<Vec<Pose>> {
     Ok(smooth(&raw))
 }
 
+/// Milliseconds, the name of a frame.
+pub fn millis(time: f64) -> u64 {
+    (time * 1000.0).round() as u64
+}
+
 /// Decodes the keyframes `wanted` accepts, given their time in seconds.
 pub fn read_frames(
     path: &Path,

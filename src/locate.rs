@@ -33,6 +33,8 @@ pub struct Located {
     pub misfit: f64,
     /// Of the middle of the object above the road, metres.
     pub height: f64,
+    /// Width and height of the object itself, metres.
+    pub size: [f64; 2],
 }
 
 struct View {
@@ -78,6 +80,11 @@ impl View {
 
 /// `None` if the views don't pin the object down, for example with just one of them.
 pub fn locate(views: &[(&Pose, PixelBox)]) -> Option<Located> {
+    fit(views).filter(|found| found.std <= MAX_STD)
+}
+
+/// The best place for an object, however uncertain. `None` if there is none ahead of the car.
+pub fn fit(views: &[(&Pose, PixelBox)]) -> Option<Located> {
     let (nearest, nearest_box) = views.last()?;
     let frame = LocalFrame::new(nearest.latitude, nearest.longitude);
     let seen: Vec<_> = views.iter().map(|(pose, b)| View::new(frame, pose, *b)).collect();
@@ -107,17 +114,19 @@ pub fn locate(views: &[(&Pose, PixelBox)]) -> Option<Located> {
     let std = ((a + c + (a - c).hypot(2.0 * b)) / 2.0).sqrt();
     let point = [x[0], x[1]];
     let ahead = seen.iter().all(|v| v.forward(point) > 0.0);
-    if std.is_nan() || std > MAX_STD || !ahead {
+    if std.is_nan() || !ahead {
         return None;
     }
-    let [_, top, _, height] = nearest_box;
+    let [_, top, width, height] = nearest_box;
+    let forward = last.forward(point);
     let (latitude, longitude) = frame.to_global(point);
     Some(Located {
         latitude,
         longitude,
         std,
         misfit: (cost(x) / (count as f64 - 3.0).max(1.0)).sqrt(),
-        height: camera::height(top + height / 2.0, last.forward(point)),
+        height: camera::height(top + height / 2.0, forward),
+        size: [camera::length(*width, forward), camera::length(*height, forward)],
     })
 }
 
