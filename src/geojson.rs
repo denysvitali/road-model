@@ -23,7 +23,7 @@ pub fn track(poses: &[Pose]) -> Value {
                 "time_s": round(p.time, 3),
                 "unix": p.unix.map(|t| round(t, 3)),
                 "frame": p.telemetry.frame,
-                "heading_deg": round(p.telemetry.heading_deg, 2),
+                "heading_deg": round(p.heading_deg, 2),
                 "speed_kmh": round(p.telemetry.speed_mps * 3.6, 1),
             }),
         )

@@ -13,7 +13,7 @@ const CENTRE: [f64; 2] = [645.0, 488.0];
 const ROAD_SCALE: f64 = 2116.0;
 /// From motorway lanes, 2.88 camera heights wide in 306 frames and by standard 3.75 m.
 const HEIGHT: f64 = 1.30;
-/// In pixels. Image shift against heading in bends gives 1440 ± 100, so this may be 10 % too long.
+/// In pixels. Labelled signs seen from several places agree best with 1660 ± 50.
 /// It scales how far to the side an object above the road ends up.
 const FOCAL: f64 = ROAD_SCALE / HEIGHT;
 

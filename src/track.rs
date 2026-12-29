@@ -1,11 +1,14 @@
 //! Where the car was at each frame.
 //!
 //! GPS is updated at about 10 Hz, so at 130 km/h a frame's position is up to 3.6 m old.
-//! Speed and heading are current. We integrate those, then add a slowly changing offset
+//! Speed is current. Heading is late by a constant time, which we undo. We integrate those, then add a slowly changing offset
 //! that keeps the result on the GPS track.
 
 use crate::telemetry::Telemetry;
 
+/// How late the heading is, seconds. With this, headings in bends agree best with the way the
+/// GPS moves, and sight lines to signs with each other.
+const HEADING_DELAY: f64 = 0.57;
 /// GPS noise from one frame to the next, metres.
 const GPS_STD: f64 = 1.5;
 /// GPS that is further off than this counts less: it can freeze for a frame.
@@ -26,6 +29,8 @@ pub struct Pose {
     pub unix: Option<f64>,
     pub latitude: f64,
     pub longitude: f64,
+    /// Clockwise from north, corrected for its delay.
+    pub heading_deg: f64,
     pub telemetry: Telemetry,
 }
 
@@ -71,16 +76,40 @@ pub fn smooth(raw: &[Raw]) -> Vec<Pose> {
     raw.chunk_by(|a, b| (0.0..=MAX_GAP).contains(&(b.time - a.time))).flat_map(smooth_run).collect()
 }
 
+/// Degrees from one heading to another, the short way round.
+fn turn(from: f64, to: f64) -> f64 {
+    (to - from + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// The heading at each frame, read from the telemetry that arrives [`HEADING_DELAY`] later.
+fn headings(raw: &[Raw]) -> Vec<f64> {
+    raw.iter()
+        .map(|r| {
+            let time = r.time + HEADING_DELAY;
+            let next = raw.partition_point(|r| r.time <= time);
+            // Past the end the last turn goes on.
+            let next = next.min(raw.len() - 1);
+            let Some(before) = next.checked_sub(1) else { return r.telemetry.heading_deg };
+            let (a, b) = (&raw[before], &raw[next]);
+            let share = (time - a.time) / (b.time - a.time).max(1e-3);
+            let from = a.telemetry.heading_deg;
+            (from + turn(from, b.telemetry.heading_deg) * share.min(2.0)).rem_euclid(360.0)
+        })
+        .collect()
+}
+
 fn smooth_run(raw: &[Raw]) -> Vec<Pose> {
+    let headings = headings(raw);
     // Each step is measured in a frame at its start, so long drives stay accurate.
     let steps: Vec<_> = raw
         .windows(2)
-        .map(|w| {
+        .zip(headings.windows(2))
+        .map(|(w, heading)| {
             let (a, b) = (&w[0].telemetry, &w[1].telemetry);
             let dt = w[1].time - w[0].time;
             let distance = (a.speed_mps + b.speed_mps) / 2.0 * dt;
-            let turn = (b.heading_deg - a.heading_deg + 180.0).rem_euclid(360.0) - 180.0;
-            let (sin, cos) = (a.heading_deg + turn / 2.0).to_radians().sin_cos();
+            let turn = turn(heading[0], heading[1]);
+            let (sin, cos) = (heading[0] + turn / 2.0).to_radians().sin_cos();
             // The straight line between the ends of the arc.
             let half = turn.to_radians() / 2.0;
             let chord = if half.abs() > 1e-6 { distance * half.sin() / half } else { distance };
@@ -119,7 +148,7 @@ fn smooth_run(raw: &[Raw]) -> Vec<Pose> {
         let Raw { time, unix, telemetry } = raw[i];
         let shift = [0, 1].map(|k| smoothed[k] - offsets[i][k]);
         let (latitude, longitude) = LocalFrame::new(telemetry.latitude, telemetry.longitude).to_global(shift);
-        poses.push(Pose { time, unix, latitude, longitude, telemetry });
+        poses.push(Pose { time, unix, latitude, longitude, heading_deg: headings[i], telemetry });
     }
     poses.reverse();
     poses
@@ -176,7 +205,8 @@ mod tests {
             .map(|i| {
                 let (angle, at) = truth(i);
                 let (latitude, longitude) = frame.to_global(at);
-                let heading_deg = angle.to_degrees().rem_euclid(360.0);
+                let late = angle - HEADING_DELAY * 12.0 / 30.0;
+                let heading_deg = late.to_degrees().rem_euclid(360.0);
                 let telemetry = Telemetry { speed_mps: 12.0, heading_deg, latitude, longitude, ..Default::default() };
                 Raw { time: f64::from(i) * 2.0, unix: None, telemetry }
             })

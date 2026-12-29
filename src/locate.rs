@@ -29,7 +29,7 @@ pub struct Located {
     /// Standard deviation along the worst direction, metres. Relative to the car's track, which
     /// can itself be a few metres off.
     pub std: f64,
-    /// How badly the views disagree: about 1 is normal, above 3 is likely a wrong box.
+    /// How badly the views disagree: about 1 is normal, above 2 is likely a wrong box.
     pub misfit: f64,
     /// Of the middle of the object above the road, metres.
     pub height: f64,
@@ -47,7 +47,7 @@ struct View {
 
 impl View {
     fn new(frame: LocalFrame, pose: &Pose, [left, top, width, height]: PixelBox) -> Self {
-        let heading = pose.telemetry.heading_deg.to_radians();
+        let heading = pose.heading_deg.to_radians();
         let cut = top <= 1.0 || top + height >= f64::from(camera::SIZE.1) - 1.0;
         Self {
             at: frame.to_local(pose.latitude, pose.longitude),
@@ -157,8 +157,8 @@ mod tests {
             .iter()
             .map(|&east| {
                 let (latitude, longitude) = frame.to_global([east, 0.0]);
-                let telemetry = Telemetry { heading_deg: 90.0, ..Default::default() };
-                let pose = Pose { time: 0.0, unix: None, latitude, longitude, telemetry };
+                let telemetry = Telemetry::default();
+                let pose = Pose { time: 0.0, unix: None, latitude, longitude, heading_deg: 90.0, telemetry };
                 // Invert `bearing` by bisection, so the test doesn't repeat its constants.
                 let want = (-sign[1]).atan2(sign[0] - east);
                 let (mut low, mut high) = (-20_000.0, 20_000.0);
