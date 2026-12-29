@@ -14,6 +14,7 @@ use burn::tensor::{Device, Tensor};
 use fastrand::Rng;
 
 use crate::detect::Boxes;
+use crate::ground::View;
 use crate::judge::{Crop, Crops};
 use crate::kinds::{self, Kind};
 use crate::labels::Labels;
@@ -34,6 +35,8 @@ const SLOW: f64 = 20.0;
 /// Random pieces per frame there, and the chance of one elsewhere.
 const STREET: usize = 5;
 const MOTORWAY: f32 = 0.5;
+/// Chance of a motorway frame to become a view of the road from above. One is much like the next.
+const ROADS: f64 = 0.2;
 /// Time between lines of the log and saved models.
 const REPORT: Duration = Duration::from_secs(20);
 
@@ -59,6 +62,13 @@ impl Drive {
             (Known::default(), None)
         };
         Ok(Self { video: folder.join("video.mp4"), labels, known, seen })
+    }
+
+    /// Milliseconds of the frames where the car goes slowly.
+    fn slow_moments(&self) -> Result<HashSet<u64>> {
+        let poses = video::read_track(&self.video)?;
+        let slow = poses.iter().filter(|pose| pose.telemetry.speed_mps < SLOW);
+        Ok(slow.map(|pose| video::millis(pose.time)).collect())
     }
 
     /// Whether a model may learn from this moment.
@@ -139,6 +149,27 @@ impl Known {
     }
 }
 
+/// Views of the road from above, away from the test stretches. `share` of them all.
+pub fn roads(drives: &[Drive], share: f64) -> Result<Vec<View>> {
+    let mut views = Vec::new();
+    for drive in drives {
+        let mut rng = Rng::with_seed(7);
+        let slow = drive.slow_moments()?;
+        video::read_frames(
+            &drive.video,
+            |time| {
+                let often = if slow.contains(&video::millis(time)) { 1.0 } else { ROADS };
+                drive.is_free(time) && rng.f64() < share * often
+            },
+            |_, frame| {
+                views.push(View::new(&frame));
+                Ok(())
+            },
+        )?;
+    }
+    Ok(views)
+}
+
 /// Pieces of the frames that aren't near a test stretch: some anywhere, and one around each
 /// thing we know. `share` of them all.
 pub fn backgrounds(drives: &[Drive], share: f64) -> Result<Backgrounds> {
@@ -154,9 +185,7 @@ pub fn backgrounds(drives: &[Drive], share: f64) -> Result<Backgrounds> {
 fn cut(drive: &Drive, share: f64, rng: &mut Rng, pieces: &mut Backgrounds) -> Result<()> {
     let Drive { video, labels, known, .. } = drive;
     ensure!(!labels.stretches.is_empty(), "{}: no test stretches to stay away from", video.display());
-    let poses = video::read_track(video)?;
-    let slow: HashSet<_> =
-        poses.iter().filter(|pose| pose.telemetry.speed_mps < SLOW).map(|pose| video::millis(pose.time)).collect();
+    let slow = drive.slow_moments()?;
     let mut chance = Rng::with_seed(2);
     video::read_frames(
         video,

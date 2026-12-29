@@ -3,7 +3,7 @@
 Finds street signs and road markings in drive videos and puts them on the map, to enrich
 [fsdviz](https://github.com/denysvitali/fsdviz). All Rust, including training.
 
-**Now:** finds signs in Tesla dashcam video, reads the common ones and puts them on the map. It still misses about half. Road markings come next.
+**Now:** finds signs in Tesla dashcam video, reads the common ones and puts them on the map. It still misses about half. It also maps road markings: lines and zebra crossings work, the rest needs more training.
 
 ```sh
 mise install
@@ -13,10 +13,12 @@ mise exec -- cargo run --release -- locate data/drive1/video.mp4 data/drive1/lab
 mise exec -- cargo run --release -- train data/signs.model data/drive1
 mise exec -- cargo run --release -- train-judge data/judge.model data/drive1
 mise exec -- cargo run --release -- detect drive.mp4 data/signs.model found.geojson --judge data/judge.model
+mise exec -- cargo run --release -- train-paint data/paint.model data/drive1
+mise exec -- cargo run --release -- markings drive.mp4 data/paint.model markings.geojson
 mise exec -- cargo run --release -- score data/drive1/labels.json data/drive1/truth.geojson found.geojson
 ```
 
-[Training](docs/training.md) · [Labels](docs/labels.md) · [Camera](src/camera.rs)
+[Training](docs/training.md) · [Road markings](docs/markings.md) · [Labels](docs/labels.md) · [Camera](src/camera.rs)
 
 Videos must be fragmented MP4 with H.264 and [Tesla's telemetry](https://github.com/teslamotors/dashcam).
 
@@ -30,5 +32,6 @@ Videos must be fragmented MP4 with H.264 and [Tesla's telemetry](https://github.
 - [x] Sign finder, small enough to train on a CPU
 - [x] Follow signs from frame to frame, and judge them by all their views
 - [x] Tell signs apart
-- [ ] Paint model
+- [x] Lines and zebra crossings
+- [ ] Stop and give-way lines, arrows, hatched areas
 - [ ] Match to OSM roads, export GeoJSON and import into fsdviz

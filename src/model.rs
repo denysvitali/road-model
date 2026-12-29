@@ -109,7 +109,8 @@ pub fn normal(v: f32) -> f32 {
     (v - 0.45) * 4.0
 }
 
-fn double(x: Tensor<4>) -> Tensor<4> {
+/// Twice as wide and high.
+pub fn double(x: Tensor<4>) -> Tensor<4> {
     let [batch, channels, height, width] = x.dims();
     x.reshape([batch, channels, height, 1, width, 1]).repeat_dim(3, 2).repeat_dim(5, 2).reshape([
         batch,

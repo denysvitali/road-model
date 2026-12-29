@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
+use crate::atlas::Marking;
 use crate::locate::{Located, PixelBox};
+use crate::paint::Paint;
 use crate::track::Pose;
 
 /// The driven line in pieces, and a point per frame.
@@ -59,6 +61,33 @@ pub fn signs(signs: &[Sign]) -> Value {
                 "size_m": at.size.map(|side| round(side, 2)),
                 "views": views.iter().map(|(ms, b)| json!({ "ms": ms, "box": b.map(|v| round(v, 1)) })).collect::<Vec<_>>(),
                 "score": score.map(|s| round(f64::from(s), 2)),
+            }),
+        )
+    });
+    json!({ "type": "FeatureCollection", "features": features.collect::<Vec<_>>() })
+}
+
+pub fn markings(markings: &[Marking]) -> Value {
+    let features = markings.iter().map(|m| {
+        let mut points: Vec<_> = m.points.iter().map(|(lat, lon)| json!([round(*lon, 7), round(*lat, 7)])).collect();
+        let geometry = if m.kind == Paint::Line {
+            json!({ "type": "LineString", "coordinates": points })
+        } else {
+            points.extend(points.first().cloned());
+            json!({ "type": "Polygon", "coordinates": [points] })
+        };
+        feature(
+            geometry,
+            json!({
+                "kind": "marking",
+                "class": m.kind.name(),
+                "double": m.is_double(),
+                "colour": if m.yellow { "yellow" } else { "white" },
+                "width_m": round(m.width, 2),
+                "length_m": round(m.length, 1),
+                "patches": m.patches,
+                "score": round(f64::from(m.score), 2),
+                "time_s": round(m.time, 1),
             }),
         )
     });

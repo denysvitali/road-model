@@ -35,12 +35,10 @@ pub fn length(pixels: f64, forward: f64) -> f64 {
     pixels / FOCAL * forward
 }
 
-/// Metres to the right and ahead of the camera where a pixel meets a flat road.
-/// `None` at or above the horizon.
-#[expect(dead_code, reason = "for road markings, next")]
-pub fn on_road(x: f64, y: f64) -> Option<[f64; 2]> {
-    let below = y - CENTRE[1];
-    (below > 0.0).then(|| [(x - CENTRE[0]) / below * HEIGHT, ROAD_SCALE / below])
+/// Pixel that shows the road `right` and `forward` of the camera, metres, if the road is flat.
+pub fn on_road(right: f64, forward: f64) -> [f64; 2] {
+    let below = ROAD_SCALE / forward;
+    [CENTRE[0] + right / HEIGHT * below, CENTRE[1] + below]
 }
 
 pub fn check_size(size: (u32, u32)) -> Result<()> {

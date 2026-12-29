@@ -1,15 +1,20 @@
 mod art;
+mod atlas;
 mod camera;
 mod detect;
 mod evaluate;
 mod follow;
 mod geojson;
+mod ground;
 mod judge;
 mod kinds;
 mod labels;
 mod locate;
 mod model;
 mod mp4;
+mod paint;
+mod paint_test;
+mod roadwork;
 mod score;
 mod synth;
 mod telemetry;
@@ -29,6 +34,9 @@ use crate::detect::Boxes;
 use crate::judge::Judge;
 use crate::labels::{Labels, Sign, View};
 use crate::locate::Source;
+use crate::paint::Reader;
+use crate::paint_test::PaintLabels;
+use crate::roadwork::Crew;
 use crate::train::Drive;
 
 /// Finds street signs and road markings in drive videos and puts them on the map.
@@ -85,6 +93,21 @@ enum Command {
         #[arg(long)]
         from: Option<PathBuf>,
     },
+    /// Train the network that finds road markings.
+    TrainPaint {
+        /// Where to save the model.
+        output: PathBuf,
+        #[arg(required = true)]
+        drives: Vec<PathBuf>,
+        #[arg(long, default_value_t = 45.0)]
+        minutes: f64,
+        /// Go on from this model.
+        #[arg(long)]
+        from: Option<PathBuf>,
+        /// Write some training pictures to this folder instead.
+        #[arg(long)]
+        preview: Option<PathBuf>,
+    },
     /// Find the signs of a video and put them on the map, as GeoJSON.
     Detect {
         video: PathBuf,
@@ -102,6 +125,27 @@ enum Command {
         /// Keep what the model saw here, and use it if it exists.
         #[arg(long)]
         boxes: Option<PathBuf>,
+    },
+    /// Find the road markings of a video and put them on the map, as GeoJSON.
+    Markings {
+        video: PathBuf,
+        model: PathBuf,
+        output: PathBuf,
+        /// First second to look at.
+        #[arg(long, default_value_t = 0.0)]
+        from: f64,
+        /// Stop before this second.
+        #[arg(long, default_value_t = f64::INFINITY)]
+        to: f64,
+    },
+    /// Compare the road markings that a model sees with labelled ones.
+    EvaluatePaint {
+        video: PathBuf,
+        labels: PathBuf,
+        model: PathBuf,
+        /// Draw what it sees to this folder.
+        #[arg(long)]
+        draw: Option<PathBuf>,
     },
     /// Count the labelled signs that a model finds.
     Evaluate { video: PathBuf, labels: PathBuf, model: PathBuf },
@@ -181,6 +225,19 @@ fn main() -> Result<()> {
             let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
             judge::train(&drives, &signs, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
+        Command::TrainPaint { output, drives, minutes, from, preview } => {
+            let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
+            if let Some(folder) = preview {
+                std::fs::create_dir_all(&folder)?;
+                let mut crew = Crew::new(train::roads(&drives, 0.05)?, 3)?;
+                for i in 0..24 {
+                    crew.scene().to_image().save(folder.join(format!("{i:02}.jpg")))?;
+                }
+                return Ok(());
+            }
+            let crew = Crew::new(train::roads(&drives, 1.0)?, 2)?;
+            paint::train(crew, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
+        }
         Command::Detect { video, model, output, judge, score, labels, boxes } => {
             let stretches = labels.map(|l| Labels::read(&l)).transpose()?.map(|l| l.stretches);
             let wanted = |time: f64| {
@@ -215,6 +272,20 @@ fn main() -> Result<()> {
                 .collect();
             write(&output, &geojson::signs(&signs))?;
             println!("{} signs in {} frames", signs.len(), frames.len());
+        }
+        Command::Markings { video, model, output, from, to } => {
+            let reader = Reader::load(&model, &Device::flex())?;
+            let poses = video::read_track(&video)?;
+            let found = atlas::markings(&video, &reader, &poses, |time| (from..to).contains(&time))?;
+            write(&output, &geojson::markings(&found))?;
+            println!("{} markings", found.len());
+        }
+        Command::EvaluatePaint { video, labels, model, draw } => {
+            if let Some(folder) = &draw {
+                std::fs::create_dir_all(folder)?;
+            }
+            let reader = Reader::load(&model, &Device::flex())?;
+            paint_test::evaluate(&video, &PaintLabels::read(&labels)?, &reader, draw.as_deref())?;
         }
         Command::Evaluate { video, labels, model } => {
             let model = train::load(&model, &Device::flex())?;
