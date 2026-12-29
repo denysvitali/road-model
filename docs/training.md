@@ -28,6 +28,16 @@ On the test stretches of the first drive, 46 signs with a place on the map:
 | Made-up signs only, 25 min | 20 | 56 | 2.3 m |
 | + 25 real signs and 192 look-alikes, 30 min | 21 | 31 | 2.2 m |
 | + 63 real signs and 307 look-alikes, 90 min more | 23 | 32 | 1.5 m |
+| Second drive too: 211 real signs and 560 look-alikes, 90 min more | 24 | 22 | 1.3 m |
 | Perfect boxes, for comparison | 43 | 1 | |
 
-Of the 182 labelled boxes, the three models find 87, 103 and 115 at a score of 0.3, and 50, 60 and 74 at 0.5. On a village of the second drive, which it had never seen, the third model locates 8 of 18 signs. A few signs more or less on the map are within chance: the test set is small.
+Of the 182 labelled boxes, the four models find 87, 103, 115 and 108 at a score of 0.3, and 50, 60, 74 and 76 at 0.5.
+
+A village on the second drive has 18 more signs. The third model had never seen that drive.
+
+| Score at least 0.5, both drives, 64 signs | Located | False |
+| --- | --- | --- |
+| Third model | 29 | 29 |
+| Fourth model | 30 | 16 |
+
+A few signs more or less on the map are within chance: the test sets are small. More pictures now mostly remove false finds. To find more signs, the network has to change.
