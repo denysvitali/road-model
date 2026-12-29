@@ -1,6 +1,6 @@
-# Training the sign finder
+# Training
 
-A [network of our own](../src/model.rs) marks the middle of each sign and its size. [follow.rs](../src/follow.rs) then keeps what stands still while the car moves.
+A [network of our own](../src/model.rs) marks the middle of each sign and its size. It may be generous: [follow.rs](../src/follow.rs) keeps what stands still while the car moves, and the [judge](../src/judge.rs), a second small network, looks closely at every view of what is left.
 
 Everything about a drive is in one folder, for example `data/drive1`:
 
@@ -16,6 +16,7 @@ Everything about a drive is in one folder, for example `data/drive1`:
 2. `detect --boxes` runs the model over the drives.
 3. Review the finds outside the test stretches. Motion alone can't decide this: reflectors and trees stand still too.
 4. `train --from MODEL` goes on with those.
+5. `train-judge MODEL DRIVE...` trains the judge on the same review. It takes 18 minutes.
 
 For a new drive, choose and label a test stretch before a model sees it.
 
@@ -33,11 +34,12 @@ On the test stretches of the first drive, 46 signs with a place on the map:
 
 Of the 182 labelled boxes, the four models find 87, 103, 115 and 108 at a score of 0.3, and 50, 60, 74 and 76 at 0.5.
 
-A village on the second drive has 18 more signs. The third model had never seen that drive.
+With the judge, on both drives. The second one's test stretch is a village that no model has seen:
 
-| Score at least 0.5, both drives, 64 signs | Located | False |
-| --- | --- | --- |
-| Third model | 29 | 29 |
-| Fourth model | 30 | 16 |
+| 64 signs with a place | Located | False | Found, but no place to compare |
+| --- | --- | --- | --- |
+| Fourth model alone, score 0.5 | 30 | 13 | 3 |
+| All its finds, however faint | 43 | | |
+| + judge | 35 | 8 | 5 |
 
-A few signs more or less on the map are within chance: the test sets are small. More pictures now mostly remove false finds. To find more signs, the network has to change.
+A few signs more or less are within chance: the test sets are small. The judge can still win up to 8 signs. For more, the finder has to see them.

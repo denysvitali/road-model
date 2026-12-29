@@ -63,11 +63,15 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// With its signs framed, to look at.
     pub fn to_image(&self) -> RgbImage {
-        let mut image = RgbImage::from_fn(SIDE as u32, SIDE as u32, |x, y| {
+        RgbImage::from_fn(SIDE as u32, SIDE as u32, |x, y| {
             image::Rgb(self.pixels[y as usize * SIDE + x as usize].map(|v| (v * 255.0) as u8))
-        });
+        })
+    }
+
+    /// With its signs framed, to look at.
+    pub fn framed(&self) -> RgbImage {
+        let mut image = self.to_image();
         for [x, y, w, h] in &self.signs {
             let (left, top, right, bottom) = (*x as u32, *y as u32, (x + w) as u32, (y + h) as u32);
             let frame = (left..=right).flat_map(|x| [(x, top), (x, bottom)]);

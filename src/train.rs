@@ -10,23 +10,24 @@ use burn::module::Module;
 use burn::optim::grad_clipping::GradientClippingConfig;
 use burn::optim::{AdamWConfig, GradientsAccumulator, GradientsParams};
 use burn::store::ModuleRecord;
-use burn::tensor::Device;
+use burn::tensor::{Device, Tensor};
 use fastrand::Rng;
 
 use crate::detect::Boxes;
+use crate::judge::{Crop, Crops};
 use crate::labels::Labels;
 use crate::locate::PixelBox;
-use crate::model::{Batch, Finder, overlap};
+use crate::model::{Batch, Finder, overlap, shared};
 use crate::synth::{BACKGROUND, Background, Backgrounds, Painter};
 use crate::{art, camera, video};
 
-/// Pictures per step, split among the threads.
-const BATCH: usize = 16;
 const LEARNING_RATE: f64 = 2e-3;
 /// Frames this close to a test stretch show the same signs, seconds.
 const MARGIN: f64 = 15.0;
 /// Score from which something nobody reviewed might be a sign.
 const SUSPICIOUS: f32 = 0.35;
+/// Score up to which it hardly ever is.
+const FAINT: f32 = 0.25;
 /// Below this speed there is a lot to see and it keeps changing, metres per second.
 const SLOW: f64 = 20.0;
 /// Random pieces per frame there, and the chance of one elsewhere.
@@ -41,17 +42,53 @@ pub struct Drive {
     /// Test stretches to stay away from.
     labels: Labels,
     known: Known,
+    /// All that a model saw.
+    seen: Option<Boxes>,
 }
 
 impl Drive {
     /// Needs `video.mp4` and `labels.json`. `reviewed.json` and `boxes.json` go together.
     pub fn read(folder: &Path) -> Result<Self> {
         let labels = Labels::read(&folder.join("labels.json"))?;
-        let known = match folder.join("reviewed.json") {
-            path if path.exists() => Known::new(&Labels::read(&path)?, &Boxes::read(&folder.join("boxes.json"))?),
-            _ => Known::default(),
+        let reviewed = folder.join("reviewed.json");
+        let (known, seen) = if reviewed.exists() {
+            let seen = Boxes::read(&folder.join("boxes.json"))?;
+            (Known::new(&Labels::read(&reviewed)?, &seen), Some(seen))
+        } else {
+            (Known::default(), None)
         };
-        Ok(Self { video: folder.join("video.mp4"), labels, known })
+        Ok(Self { video: folder.join("video.mp4"), labels, known, seen })
+    }
+
+    /// Whether a model may learn from this moment.
+    fn is_free(&self, time: f64) -> bool {
+        !self.labels.stretches.iter().any(|[from, to]| (from - MARGIN..to + MARGIN).contains(&time))
+    }
+
+    /// Crops of what a person reviewed, and of faint finds, which are hardly ever signs.
+    pub fn crops(&self, crops: &mut Crops) -> Result<()> {
+        ensure!(!self.labels.stretches.is_empty(), "{}: no test stretches to stay away from", self.video.display());
+        let mut rng = Rng::with_seed(5);
+        video::read_frames(
+            &self.video,
+            |time| self.is_free(time),
+            |time, frame| {
+                let ms = video::millis(time);
+                let boxes = |of: &HashMap<u64, Vec<PixelBox>>| of.get(&ms).cloned().unwrap_or_default();
+                let (signs, others, unsure) =
+                    (boxes(&self.known.signs), boxes(&self.known.others), boxes(&self.known.unsure));
+                crops.signs.extend(signs.iter().map(|b| Crop::new(&frame, b)));
+                crops.others.extend(others.iter().map(|b| Crop::new(&frame, b)));
+                let mut faint: Vec<_> = self.seen.iter().filter_map(|s| s.0.get(&ms)).flatten().collect();
+                faint.retain(|(b, score)| {
+                    let near = |k: &PixelBox| shared(k, b) > 0.0;
+                    *score < FAINT && !signs.iter().chain(&unsure).any(near)
+                });
+                rng.shuffle(&mut faint);
+                crops.faint.extend(faint.iter().take(2).map(|(b, _)| Crop::new(&frame, b)));
+                Ok(())
+            },
+        )
     }
 }
 
@@ -104,7 +141,8 @@ pub fn backgrounds(drives: &[Drive], share: f64) -> Result<Backgrounds> {
     Ok(pieces)
 }
 
-fn cut(Drive { video, labels, known }: &Drive, share: f64, rng: &mut Rng, pieces: &mut Backgrounds) -> Result<()> {
+fn cut(drive: &Drive, share: f64, rng: &mut Rng, pieces: &mut Backgrounds) -> Result<()> {
+    let Drive { video, labels, known, .. } = drive;
     ensure!(!labels.stretches.is_empty(), "{}: no test stretches to stay away from", video.display());
     let poses = video::read_track(video)?;
     let slow: HashSet<_> =
@@ -112,10 +150,7 @@ fn cut(Drive { video, labels, known }: &Drive, share: f64, rng: &mut Rng, pieces
     let mut chance = Rng::with_seed(2);
     video::read_frames(
         video,
-        |time| {
-            let test = labels.stretches.iter().any(|[from, to]| (from - MARGIN..to + MARGIN).contains(&time));
-            !test && chance.f64() < share
-        },
+        |time| drive.is_free(time) && chance.f64() < share,
         |time, frame| {
             let ms = video::millis(time);
             let boxes = |of: &HashMap<u64, Vec<PixelBox>>| of.get(&ms).cloned().unwrap_or_default();
@@ -152,6 +187,15 @@ pub fn load(path: &Path, device: &Device) -> Result<Finder> {
     Ok(Finder::new(device).load_record(record))
 }
 
+/// A network that can say how wrong it is.
+pub trait Learner: Module + Send + Sync + 'static {
+    type Batch: Send + 'static;
+    /// Pictures per step, split among the threads.
+    const BATCH: usize;
+    fn loss(&self, batch: Self::Batch, device: &Device) -> Tensor<1>;
+}
+
+/// Trains the finder.
 pub fn train(
     backgrounds: Backgrounds,
     signs: &Path,
@@ -160,23 +204,35 @@ pub fn train(
     time: Duration,
 ) -> Result<()> {
     let device = Device::flex().autodiff();
-    let mut model = match start {
+    let model = match start {
         Some(path) => load(path, &device)?,
         None => Finder::new(&device),
     };
-    println!("{} parameters, {backgrounds}", model.num_params());
+    println!("{backgrounds}");
     let mut painter = Painter::new(art::load(signs)?, backgrounds, 2)?;
+    let next = move |size| Batch::new(&(0..size).map(|_| painter.scene()).collect::<Vec<_>>());
+    optimise(model, next, output, time)
+}
+
+/// Makes a model better at the batches that `next` gives it, for some time.
+pub fn optimise<M: Learner>(
+    mut model: M,
+    mut next: impl FnMut(usize) -> M::Batch + Send + 'static,
+    output: &Path,
+    time: Duration,
+) -> Result<()> {
+    let device = Device::flex().autodiff();
+    println!("{} parameters", model.num_params());
     let mut optimizer =
         AdamWConfig::new().with_weight_decay(1e-4).with_grad_clipping(Some(GradientClippingConfig::Norm(20.0))).init();
 
-    // Painting goes on while the network computes.
+    // Making pictures goes on while the network computes.
     let threads = std::thread::available_parallelism()?.get();
-    let share = BATCH.div_ceil(threads);
+    let share = M::BATCH.div_ceil(threads);
     let (sender, batches) = sync_channel(2 * threads);
     std::thread::spawn(move || {
         loop {
-            let scenes: Vec<_> = (0..share).map(|_| painter.scene()).collect();
-            if sender.send(Batch::new(&scenes)).is_err() {
+            if sender.send(next(share)).is_err() {
                 return;
             }
         }
@@ -198,7 +254,7 @@ pub fn train(
                     // A plain clone shares the gradient graph, and then the threads block each other.
                     let (model, device) = (model.clone().fork(&device), device.clone());
                     scope.spawn(move || {
-                        let loss = batch.loss(&model, &device);
+                        let loss = model.loss(batch, &device);
                         let value: f32 = loss.clone().into_scalar();
                         (value, GradientsParams::from_grads(loss.backward(), &model))
                     })

@@ -10,6 +10,7 @@ use image::RgbImage;
 use crate::camera;
 use crate::locate::PixelBox;
 use crate::synth::{SIDE, Scene};
+use crate::train::Learner;
 
 /// Pixels per output cell.
 pub const CELL: usize = 4;
@@ -21,13 +22,13 @@ const SHAPE_WEIGHT: f32 = 0.1;
 const TYPICAL: f64 = 32.0;
 
 #[derive(Module, Debug)]
-struct Block {
+pub struct Block {
     conv: Conv2d,
     norm: GroupNorm,
 }
 
 impl Block {
-    fn new(from: usize, to: usize, kernel: usize, stride: usize, device: &Device) -> Self {
+    pub fn new(from: usize, to: usize, kernel: usize, stride: usize, device: &Device) -> Self {
         let pad = kernel / 2;
         let conv = Conv2dConfig::new([from, to], [kernel, kernel])
             .with_stride([stride, stride])
@@ -37,7 +38,7 @@ impl Block {
         Self { conv, norm: GroupNormConfig::new(8, to).init(device) }
     }
 
-    fn forward(&self, x: Tensor<4>) -> Tensor<4> {
+    pub fn forward(&self, x: Tensor<4>) -> Tensor<4> {
         relu(self.norm.forward(self.conv.forward(x)))
     }
 }
@@ -103,7 +104,8 @@ impl Finder {
     }
 }
 
-fn normal(v: f32) -> f32 {
+/// Brightness 0..=1 as the networks want it.
+pub fn normal(v: f32) -> f32 {
     (v - 0.45) * 4.0
 }
 
@@ -164,6 +166,15 @@ pub fn overlap(a: &PixelBox, b: &PixelBox) -> f64 {
 pub fn shared(a: &PixelBox, b: &PixelBox) -> f64 {
     let along = |i: usize| (a[i] + a[i + 2]).min(b[i] + b[i + 2]) - a[i].max(b[i]);
     along(0).max(0.0) * along(1).max(0.0)
+}
+
+impl Learner for Finder {
+    type Batch = Batch;
+    const BATCH: usize = 16;
+
+    fn loss(&self, batch: Batch, device: &Device) -> Tensor<1> {
+        batch.loss(self, device)
+    }
 }
 
 /// Training pictures with what the network should say about them.
@@ -240,7 +251,7 @@ impl Batch {
         batch
     }
 
-    pub fn loss(self, model: &Finder, device: &Device) -> Tensor<1> {
+    fn loss(self, model: &Finder, device: &Device) -> Tensor<1> {
         let grid = SIDE / CELL;
         let size = self.size;
         let tensor = |data: Vec<f32>, channels: usize, side: usize| {

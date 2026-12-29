@@ -4,6 +4,7 @@ mod detect;
 mod evaluate;
 mod follow;
 mod geojson;
+mod judge;
 mod labels;
 mod locate;
 mod model;
@@ -24,6 +25,7 @@ use clap::Parser;
 use serde_json::Value;
 
 use crate::detect::Boxes;
+use crate::judge::Judge;
 use crate::labels::{Labels, Sign, View};
 use crate::train::Drive;
 
@@ -67,11 +69,28 @@ enum Command {
         #[arg(long)]
         preview: Option<PathBuf>,
     },
+    /// Train the judge, which decides which finds are signs, on reviewed drives.
+    TrainJudge {
+        /// Where to save the model.
+        output: PathBuf,
+        #[arg(required = true)]
+        drives: Vec<PathBuf>,
+        #[arg(long, default_value = "assets/signs")]
+        signs: PathBuf,
+        #[arg(long, default_value_t = 20.0)]
+        minutes: f64,
+    },
     /// Find the signs of a video and put them on the map, as GeoJSON.
     Detect {
         video: PathBuf,
         model: PathBuf,
         output: PathBuf,
+        /// Let this model decide which finds are signs.
+        #[arg(long)]
+        judge: Option<PathBuf>,
+        /// Leave out signs with a lower score, 0 to 1.
+        #[arg(long, default_value_t = 0.5)]
+        score: f32,
         /// Only look at the stretches of this label file.
         #[arg(long)]
         labels: Option<PathBuf>,
@@ -138,7 +157,7 @@ fn main() -> Result<()> {
                 let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
                 score::read_signs(&text).with_context(|| format!("in {}", path.display()))
             };
-            println!("{}", score::score(&read(&truth)?, &read(&found)?, &Labels::read(&labels)?.stretches)?);
+            println!("{}", score::score(&read(&truth)?, &read(&found)?, &Labels::read(&labels)?)?);
         }
         Command::Train { output, drives, signs, minutes, from, preview } => {
             let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
@@ -146,14 +165,18 @@ fn main() -> Result<()> {
                 std::fs::create_dir_all(&folder)?;
                 let mut painter = synth::Painter::new(art::load(&signs)?, train::backgrounds(&drives, 0.03)?, 3)?;
                 for i in 0..48 {
-                    painter.scene().to_image().save(folder.join(format!("{i:02}.jpg")))?;
+                    painter.scene().framed().save(folder.join(format!("{i:02}.jpg")))?;
                 }
                 return Ok(());
             }
             let backgrounds = train::backgrounds(&drives, 1.0)?;
             train::train(backgrounds, &signs, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
-        Command::Detect { video, model, output, labels, boxes } => {
+        Command::TrainJudge { output, drives, signs, minutes } => {
+            let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
+            judge::train(&drives, &signs, &output, Duration::from_secs_f64(minutes * 60.0))?;
+        }
+        Command::Detect { video, model, output, judge, score, labels, boxes } => {
             let stretches = labels.map(|l| Labels::read(&l)).transpose()?.map(|l| l.stretches);
             let wanted = |time: f64| {
                 stretches.as_ref().is_none_or(|s| s.iter().any(|[from, to]| (from - 5.0..*to).contains(&time)))
@@ -167,7 +190,11 @@ fn main() -> Result<()> {
             }
             let poses = video::read_track(&video)?;
             let frames = seen.frames(&poses);
-            let found = detect::signs(&follow::follow(&frames), &frames);
+            let mut found = detect::signs(&follow::follow(&frames), &frames);
+            if let Some(judge) = judge {
+                detect::judge(&video, &Judge::load(&judge, &Device::flex())?, &mut found)?;
+            }
+            found.retain(|sign| sign.score >= score);
             let signs: Vec<_> = found
                 .iter()
                 .enumerate()

@@ -11,7 +11,8 @@ mise exec -- cargo run --release -- track drive.mp4 track.geojson   # open in QG
 mise exec -- cargo run --release -- frames drive.mp4 data/frames --from 60 --to 90
 mise exec -- cargo run --release -- locate data/drive1/video.mp4 data/drive1/labels.json data/drive1/truth.geojson
 mise exec -- cargo run --release -- train data/signs.model data/drive1
-mise exec -- cargo run --release -- detect drive.mp4 data/signs.model found.geojson
+mise exec -- cargo run --release -- train-judge data/judge.model data/drive1
+mise exec -- cargo run --release -- detect drive.mp4 data/signs.model found.geojson --judge data/judge.model
 mise exec -- cargo run --release -- score data/drive1/labels.json data/drive1/truth.geojson found.geojson
 ```
 
@@ -27,7 +28,7 @@ Videos must be fragmented MP4 with H.264 and [Tesla's telemetry](https://github.
 - [x] Scoring tool
 - [x] Hand-checked test stretches: city, main road, motorway, tunnel
 - [x] Sign finder, small enough to train on a CPU
-- [x] Follow signs from frame to frame
+- [x] Follow signs from frame to frame, and judge them by all their views
 - [ ] Tell signs apart
 - [ ] Paint model
 - [ ] Match to OSM roads, export GeoJSON and import into fsdviz

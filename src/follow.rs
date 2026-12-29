@@ -4,8 +4,9 @@
 use crate::locate::{Located, PixelBox, fit, locate};
 use crate::track::Pose;
 
-/// A sign has to start with this score. Fainter boxes only continue one.
-const START: f32 = 0.4;
+/// A sign has to start with this score. Fainter boxes only continue one. Low, because the judge
+/// sorts out what isn't one.
+const START: f32 = 0.2;
 /// Views that disagree more than this are of different things.
 const MAX_MISFIT: f64 = 1.6;
 /// How far the car may go without seeing a sign again, metres and frames.
