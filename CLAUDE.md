@@ -1,6 +1,6 @@
 # road-model
 
-- **Private footage.** This repo is public. Never commit videos, frames, their GPS tracks or the link to them, nor located signs. Keep them in `/data` (ignored). The labels of `data/drive2` are public, those of the first drive are not: pixels and times only, no place names or numbers in ids. So are the few blurred `pictures` and the `signs` cropped from it. Add more only when the user agrees, and look at each enlarged first: no faces, plates, place names or landmarks. Tests use synthetic data.
+- **Private footage.** This repo is public. Never commit videos, frames, their GPS tracks or the link to them, nor located signs. Keep them in `/data` (ignored). The labels of `data/drive2` are public, those of the first drive are not: pixels and times only, no place names or numbers in ids. So are the few blurred `pictures` and the `signs` cropped from it. Places may be recognisable in those, faces and plates never: look at each enlarged first, and add more only when the user agrees. Tests use synthetic data.
 - Rust only, training included ([Burn](https://github.com/tracel-ai/burn), `flex` backend). No Python in the repo.
 - CPU only, for training and inference. The sign finder has 0.5 M parameters and trains on some 25 pictures of 256 px a second on 4 cores. Keep memory under 3 GB.
 - Burn runs a convolution on one thread. Split work by pictures instead, with `fork`ed models: plain clones share the gradient graph and deadlock.

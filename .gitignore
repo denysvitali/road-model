@@ -13,6 +13,6 @@
 !/data/drive2/boxes.json
 !/data/drive2/paint.json
 !/data/drive2/paint-reviewed.json
-# So are some of its pictures, checked by eye, with plates and place names hidden.
+# So are some of its pictures, checked by eye, without faces or plates.
 !/data/drive2/pictures/
 !/data/drive2/signs/

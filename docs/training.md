@@ -15,8 +15,8 @@ Everything about a drive is in one folder, for example `data/drive1`:
 
 The labels of the second drive are in the repo. They need its video, which is private. What can be shown of it:
 
-- [`signs`](../data/drive2/signs): 667 views of signs, cut out and sorted into 42 kinds. The name is the time in the video in ms, and there are often several views of one sign. Signs with names of places are left out.
-- [`pictures`](../data/drive2/pictures): five whole pictures, with plates and names pixelated.
+- [`signs`](../data/drive2/signs): 1326 views of signs, cut out and sorted into 49 kinds. The name is the time in the video in ms, and there are often several views of one sign.
+- [`pictures`](../data/drive2/pictures): six whole pictures, with plates pixelated.
 
 1. `train MODEL DRIVE...` pastes [sign graphics](../assets/signs), made-up signs and direction boards into the frames. `--preview FOLDER` shows such pictures.
 2. `detect --boxes` runs the model over the drives.
