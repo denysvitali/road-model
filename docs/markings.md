@@ -45,5 +45,5 @@ Known flaws:
 
 - Plants on traffic islands still pass for paint now and then, mostly next to a crossing.
 - The test has just two pieces of one stop line, and no arrows or give-way lines, so nobody knows how good these are.
-- Of 27 crossings in OpenStreetMap that the car drove over, `marking` has 16. Some of them are in reviewed views.
+- Worn crossings are missed: of 19 mapped ones with stripes in the photos, `marking` has [16](osm.md). Some of them are in reviewed views.
 - Hills and crests shift what is far ahead, because the road is taken to be flat.

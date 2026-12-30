@@ -54,6 +54,21 @@ pub struct Place {
     pub id: i64,
     pub tags: Tags,
     pub at: (f64, f64),
+    /// It is the middle of a way: a path over the road.
+    #[serde(default)]
+    pub way: bool,
+}
+
+impl Place {
+    pub fn is_crossing(&self) -> bool {
+        self.way || self.tags.get("highway").is_some_and(|v| v == "crossing")
+    }
+
+    /// Whether it should be painted, as far as the map tells.
+    pub fn has_markings(&self) -> bool {
+        let is = |key: &str, values: &[&str]| self.tags.get(key).is_some_and(|v| values.contains(&v.as_str()));
+        !is("crossing", &["unmarked", "no", "informal"]) && !is("crossing:markings", &["no"])
+    }
 }
 
 impl Way {
@@ -109,10 +124,11 @@ impl Roads {
             nodes.insert(id, at);
             let tags: Tags = tags.map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
             if tags.iter().any(|(k, v)| is_marker(k, v)) && seen.insert(id) {
-                self.points.push(Place { id, tags, at });
+                self.points.push(Place { id, tags, at, way: false });
             }
         };
         let mut ways = Vec::new();
+        let mut paths = Vec::new();
         reader.for_each(|element| match element {
             Element::Node(n) => node(n.id(), (n.lat(), n.lon()), &mut n.tags()),
             Element::DenseNode(n) => node(n.id(), (n.lat(), n.lon()), &mut n.tags()),
@@ -122,6 +138,10 @@ impl Roads {
                     let tags: Tags = way.tags().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
                     ways.push((way.id(), tags, way.refs().collect::<Vec<_>>()));
                 }
+                if way.tags().any(|(k, v)| v == "crossing" && matches!(k, "footway" | "cycleway" | "path")) {
+                    let tags: Tags = way.tags().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+                    paths.push((way.id(), tags, way.refs().collect::<Vec<_>>()));
+                }
             }
             Element::Relation(_) => {}
         })?;
@@ -130,6 +150,15 @@ impl Roads {
             for part in refs.split(|node| !nodes.contains_key(node)).filter(|part| part.len() > 1) {
                 let line = part.iter().map(|node| nodes[node]).collect();
                 self.ways.push(Way { id, tags: tags.clone(), nodes: part.to_vec(), line });
+            }
+        }
+        for (id, tags, refs) in paths {
+            // Its ends are at the kerbs.
+            let ends = (nodes.get(&refs[0]), nodes.get(&refs[refs.len() - 1]));
+            if let (Some(a), Some(b)) = ends
+                && !self.points.iter().any(|p| p.way && p.id == id)
+            {
+                self.points.push(Place { id, tags, at: ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0), way: true });
             }
         }
         Ok(())

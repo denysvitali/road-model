@@ -60,7 +60,7 @@ fn is_unlikely(class: &str, highway: &str) -> bool {
 }
 
 /// Latitude and longitude of the middle of a geometry's points.
-fn middle(geometry: &Value) -> Option<(f64, f64)> {
+pub fn middle(geometry: &Value) -> Option<(f64, f64)> {
     let coordinates = &geometry["coordinates"];
     let points: Vec<&Value> = match geometry["type"].as_str()? {
         "Point" => vec![coordinates],

@@ -2,6 +2,7 @@ mod art;
 mod atlas;
 mod attach;
 mod camera;
+mod compare;
 mod detect;
 mod evaluate;
 mod follow;
@@ -164,6 +165,15 @@ enum Command {
         input: PathBuf,
         output: PathBuf,
     },
+    /// List where a drive and OpenStreetMap disagree about zebra crossings, to look at.
+    Compare {
+        video: PathBuf,
+        /// From `roads`.
+        roads: PathBuf,
+        /// GeoJSON from `markings`, after `attach`.
+        markings: PathBuf,
+        output: PathBuf,
+    },
     /// Compare the road markings that a model sees with labelled ones.
     EvaluatePaint {
         video: PathBuf,
@@ -313,12 +323,18 @@ fn main() -> Result<()> {
             println!("{} roads and {} signs, crossings and the like", roads.ways.len(), roads.points.len());
         }
         Command::Attach { video, roads, input, output } => {
-            let text = std::fs::read_to_string(&input).with_context(|| format!("read {}", input.display()))?;
-            let mut json: Value = serde_json::from_str(&text)?;
+            let mut json = read(&input)?;
             let poses = video::read_track(&video)?;
             let count = attach::attach(&mut json, &Roads::load(&roads)?, &poses)?;
             write(&output, &json)?;
             println!("{count} on a road");
+        }
+        Command::Compare { video, roads, markings, output } => {
+            let list = compare::compare(&read(&markings)?, &Roads::load(&roads)?, &video::read_track(&video)?)?;
+            write(&output, &list)?;
+            let features = list["features"].as_array().map_or(&[][..], Vec::as_slice);
+            let missing = features.iter().filter(|f| f["properties"]["difference"] == "not_in_osm").count();
+            println!("{missing} crossings not in OSM, {} in OSM without paint", features.len() - missing);
         }
         Command::EvaluatePaint { video, labels, model, draw } => {
             if let Some(folder) = &draw {
@@ -333,6 +349,11 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn read(path: &Path) -> Result<Value> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("in {}", path.display()))
 }
 
 fn write(path: &Path, json: &Value) -> Result<()> {
