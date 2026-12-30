@@ -281,6 +281,10 @@ impl Road {
                 continue;
             }
             let x = left + lane * f64::from(i);
+            if rng.f32() < 0.12 {
+                blocks(&mut shapes, x, (start, end), rng);
+                continue;
+            }
             let width = [0.10, 0.12, 0.15, 0.15, 0.20, 0.25][rng.usize(..6)];
             let double = rng.f32() < 0.2;
             for k in 0..=usize::from(double) {
@@ -291,6 +295,11 @@ impl Road {
         let right = -left;
         let at = 8.0 + rng.f64() * 18.0;
         let kind = rng.f32();
+        // Over the lanes of one direction.
+        let first = rng.i32(0..lanes);
+        let wide = lane * f64::from(rng.i32(first..lanes) - first + 1);
+        let deep = 0.3 + rng.f64() * 0.7;
+        let stop = |near: f64| (Paint::Stop, bar(left + lane * f64::from(first) + 0.1, near - deep, wide - 0.2, deep));
         if kind < 0.22 {
             // Zebra crossing: stripes along the road.
             let (length, stripe) = (2.4 + rng.f64() * 2.0, 0.45 + rng.f64() * 0.12);
@@ -299,9 +308,11 @@ impl Road {
             for i in 0..((right - from) / (stripe + gap)) as i32 + 1 {
                 shapes.push((Paint::Zebra, bar(from + f64::from(i) * (stripe + gap), at, stripe, length)));
             }
+            if rng.f32() < 0.6 {
+                shapes.push(stop(at - 0.8 - rng.f64() * 1.5));
+            }
         } else if kind < 0.38 {
-            let x = left + lane * f64::from(rng.i32(0..lanes));
-            shapes.push((Paint::Stop, bar(x + 0.1, at, lane - 0.2, 0.3 + rng.f64() * 0.7)));
+            shapes.push(stop(at));
         } else if kind < 0.52 {
             // Teeth of a yield line, pointing at who has to wait.
             let (base, height) = (0.4 + rng.f64() * 0.25, 0.5 + rng.f64() * 0.3);
@@ -389,11 +400,40 @@ fn line(
     }
 }
 
-/// Straight on, or turning, stretched as they are on roads.
+/// The broad blocks between a road and its exits.
+fn blocks(shapes: &mut Vec<(Paint, Vec<Point>)>, x: f64, (start, end): (f64, f64), rng: &mut Rng) {
+    let width = 0.3 + rng.f64() * 0.35;
+    let (block, gap) = [(3.0, 3.0), (3.0, 2.5), (1.5, 1.5)][rng.usize(..3)];
+    let mut z = start - rng.f64() * (block + gap);
+    while z < end {
+        shapes.push((Paint::Line, bar(x - width / 2.0, z, width, block)));
+        z += block + gap;
+    }
+}
+
+/// Straight on, turning or either, stretched as they are on roads.
 fn arrow(x: f64, z: f64, length: f64, rng: &mut Rng) -> Vec<Point> {
     let (shaft, head) = (0.08 + rng.f64() * 0.06, 0.25 + rng.f64() * 0.15);
-    let outline: Vec<Point> = if rng.f32() < 0.55 {
+    let way = rng.f32();
+    let outline: Vec<Point> = if way < 0.45 {
         vec![[-shaft, 0.0], [shaft, 0.0], [shaft, 0.6], [head, 0.6], [0.0, 1.0], [-head, 0.6], [-shaft, 0.6]]
+    } else if way < 0.65 {
+        vec![
+            [-shaft, 0.0],
+            [shaft, 0.0],
+            [shaft, 0.22],
+            [0.45, 0.3],
+            [0.45, 0.2],
+            [0.75, 0.38],
+            [0.45, 0.56],
+            [0.45, 0.44],
+            [shaft, 0.36],
+            [shaft, 0.7],
+            [head, 0.7],
+            [0.0, 1.0],
+            [-head, 0.7],
+            [-shaft, 0.7],
+        ]
     } else {
         let side = 0.75;
         vec![

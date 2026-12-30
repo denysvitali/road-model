@@ -5,6 +5,7 @@ use std::fmt;
 use anyhow::Result;
 use fastrand::Rng;
 use image::RgbImage;
+use image::codecs::jpeg::JpegEncoder;
 
 use crate::art::{self, Sprite};
 use crate::kinds::{self, Kind};
@@ -19,11 +20,24 @@ pub const BACKGROUND: u32 = 320;
 const INVENTED: usize = 500;
 
 pub struct Background {
-    pub image: RgbImage,
+    /// As JPEG: thousands of them have to fit into memory.
+    jpeg: Vec<u8>,
     /// Things that look like signs: neither right nor wrong to find.
     pub unsure: Vec<PixelBox>,
     /// Real signs in it.
     pub signs: Vec<PixelBox>,
+}
+
+impl Background {
+    pub fn new(image: &RgbImage, signs: Vec<PixelBox>, unsure: Vec<PixelBox>) -> Self {
+        let mut jpeg = Vec::new();
+        image.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 95)).expect("no file involved");
+        Self { jpeg, unsure, signs }
+    }
+
+    fn image(&self) -> RgbImage {
+        image::load_from_memory(&self.jpeg).expect("made above").into_rgb8()
+    }
 }
 
 /// A sign in a training picture, and what it says if we know.
@@ -160,11 +174,12 @@ fn cut(background: &Background, rng: &mut Rng) -> Scene {
     let room = BACKGROUND as usize - SIDE;
     let (left, top) = (rng.usize(..=room), rng.usize(..=room));
     let mirror = rng.bool();
+    let image = background.image();
     let mut pixels = Vec::with_capacity(SIDE * SIDE);
     for y in 0..SIDE {
         for x in 0..SIDE {
             let x = if mirror { SIDE - 1 - x } else { x };
-            let p = background.image.get_pixel((left + x) as u32, (top + y) as u32);
+            let p = image.get_pixel((left + x) as u32, (top + y) as u32);
             pixels.push(p.0.map(|v| f32::from(v) / 255.0));
         }
     }

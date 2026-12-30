@@ -208,7 +208,7 @@ fn cut(drive: &Drive, share: f64, rng: &mut Rng, pieces: &mut Backgrounds) -> Re
                     boxes.iter().map(|[l, t, w, h]| [l - f64::from(x), t - f64::from(y), *w, *h]).collect()
                 };
                 let image = image::imageops::crop_imm(&frame, x, y, BACKGROUND, BACKGROUND).to_image();
-                Background { image, signs: shift(&signs), unsure: shift(&unsure) }
+                Background::new(&image, shift(&signs), shift(&unsure))
             };
             let pieces_anywhere = if slow.contains(&ms) { STREET } else { usize::from(rng.f32() < MOTORWAY) };
             for _ in 0..pieces_anywhere {

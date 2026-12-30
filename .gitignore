@@ -5,14 +5,14 @@
 *.geojson
 *.gpkg
 .env
-# The labels of the second drive are public. They hold pixels and times, no places.
-!/data/drive2/
-/data/drive2/*
-!/data/drive2/labels.json
-!/data/drive2/reviewed.json
-!/data/drive2/boxes.json
-!/data/drive2/paint.json
-!/data/drive2/paint-reviewed.json
-# So are some of its pictures, checked by eye, without faces or plates.
+# The labels of all drives but the first are public. They hold pixels and times, no places.
+!/data/drive[2-5]/
+/data/drive[2-5]/*
+!/data/drive[2-5]/labels.json
+!/data/drive[2-5]/reviewed.json
+!/data/drive[2-5]/boxes.json
+!/data/drive[2-5]/paint.json
+!/data/drive[2-5]/paint-reviewed.json
+# So are some pictures of the second, checked by eye, without faces or plates.
 !/data/drive2/pictures/
 !/data/drive2/signs/

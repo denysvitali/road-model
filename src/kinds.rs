@@ -1,7 +1,7 @@
 //! What a sign says. Names follow OpenStreetMap where it has one.
 
 /// Append only: models know them by position.
-pub const KINDS: [&str; 66] = [
+pub const KINDS: [&str; 81] = [
     "ahead_only",
     "ahead_only:hgv",
     "bridge_number",
@@ -68,6 +68,21 @@ pub const KINDS: [&str; 66] = [
     "warning:slippery",
     "warning:traffic_signals",
     "yield",
+    "ahead_or_right",
+    "ahead_or_left",
+    "left_or_right",
+    "cycleway",
+    "no_left_turn",
+    "no_right_turn",
+    "min_distance",
+    "max_weight",
+    "max_height",
+    "motorway_end",
+    "priority_road:end",
+    "footway:end",
+    "warning:snow",
+    "warning:children",
+    "warning:falling_rocks",
 ];
 
 /// Position in [`KINDS`].
@@ -83,24 +98,34 @@ pub fn height(kind: Option<Kind>) -> (f64, f64) {
         name if name.starts_with("warning:") => (0.80, 0.22),
         name if name.starts_with("maxspeed:") || ROUND.contains(&name) => (0.75, 0.22),
         "crossing" | "stop" | "yield" => (0.75, 0.22),
-        "curve_marker" | "sos" | "bridge_number" | "priority_road" => (0.70, 0.35),
+        "curve_marker" | "sos" | "bridge_number" | "priority_road" | "priority_road:end" => (0.70, 0.35),
         // Anything from an arrow at a junction to a board over a motorway.
         "direction" => (1.6, 0.6),
         _ => (0.9, 0.5),
     }
 }
 
-const ROUND: [&str; 18] = [
+const ROUND: [&str; 28] = [
     "ahead_only",
+    "ahead_or_left",
+    "ahead_or_right",
+    "cycleway",
     "foot_and_cycleway",
     "footway",
+    "footway:end",
     "keep_left",
     "keep_right",
     "left_only",
+    "left_or_right",
+    "max_height",
+    "max_weight",
+    "min_distance",
     "no_entry",
+    "no_left_turn",
     "no_overtaking",
     "no_overtaking:hgv",
     "no_parking",
+    "no_right_turn",
     "no_stopping",
     "no_vehicles",
     "no_vehicles:hgv",

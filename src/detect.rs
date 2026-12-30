@@ -32,9 +32,13 @@ const SAME: f64 = 0.4;
 pub struct Boxes(pub BTreeMap<u64, Vec<(PixelBox, f32)>>);
 
 impl Boxes {
-    /// Looks at every frame that `wanted` accepts.
+    /// Looks at every frame that `wanted` accepts. Rounded, as the files get big.
     pub fn find(path: &Path, model: &Finder, wanted: impl FnMut(f64) -> bool) -> Result<Self> {
-        each_frame(path, wanted, |_, image| model.find(image, FAINTEST, &Device::flex())).map(Self)
+        let tidy = |(pixels, score): (PixelBox, f32)| {
+            (pixels.map(|v| (v * 10.0).round() / 10.0), (score * 1000.0).round() / 1000.0)
+        };
+        let find = |_, image: &_| model.find(image, FAINTEST, &Device::flex()).into_iter().map(tidy).collect();
+        each_frame(path, wanted, find).map(Self)
     }
 
     pub fn read(path: &Path) -> Result<Self> {
