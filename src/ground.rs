@@ -5,8 +5,9 @@ use image::RgbImage;
 use crate::camera;
 
 /// Rows along the road, the first is the farthest, and columns from left to right.
-pub const ROWS: usize = 224;
-pub const COLUMNS: usize = 256;
+/// Wide enough for the far lanes of a motorway, and long enough to join up from frame to frame.
+pub const ROWS: usize = 352;
+pub const COLUMNS: usize = 512;
 /// Metres per row and column.
 pub const ROW: f64 = 0.10;
 pub const COLUMN: f64 = 0.05;
@@ -23,6 +24,30 @@ pub struct View {
 /// Metres to the right and ahead of the camera, of a place on the grid.
 pub fn place(row: f64, column: f64) -> [f64; 2] {
     [(column - COLUMNS as f64 / 2.0) * COLUMN, NEAR + (ROWS as f64 - row) * ROW]
+}
+
+/// How the car leaned when a view was taken. The view takes the road to be level with it, and a
+/// tenth of a degree moves lines at the side by a tenth of a metre.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tilt {
+    /// To the side, metres per metre ahead.
+    pub turn: f64,
+    /// Things look farther away by this share per metre ahead.
+    pub pitch: f64,
+}
+
+impl Tilt {
+    /// Where the view shows a place of the road, both right and ahead of the camera.
+    pub fn shown(self, [right, forward]: [f64; 2]) -> [f64; 2] {
+        let far = 1.0 + self.pitch * forward;
+        [right * far + self.turn * forward, forward * far]
+    }
+
+    /// The reverse.
+    pub fn real(self, [right, forward]: [f64; 2]) -> [f64; 2] {
+        let z = 2.0 * forward / (1.0 + (1.0 + 4.0 * self.pitch * forward).max(0.0).sqrt());
+        [(right - self.turn * z) / (1.0 + self.pitch * z), z]
+    }
 }
 
 impl View {
@@ -151,6 +176,15 @@ pub fn upright(bright: &[bool]) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tilt_goes_both_ways() {
+        let tilt = Tilt { turn: 0.02, pitch: 0.004 };
+        for place in [[0.0, 6.0], [-9.0, 38.0], [5.0, 20.0]] {
+            let [right, forward] = tilt.real(tilt.shown(place));
+            assert!((right - place[0]).hypot(forward - place[1]) < 1e-9, "{right} {forward}");
+        }
+    }
 
     #[test]
     fn tells_poles_from_lines() {

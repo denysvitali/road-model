@@ -13,6 +13,11 @@ use crate::paint_labels::{Labelled, Shape, within};
 /// Metres to the right and ahead.
 type Point = [f64; 2];
 
+/// Rows and columns of a training picture. It is a piece of a view: the network does the same
+/// everywhere, and small pictures train faster.
+pub const HIGH: usize = 224;
+pub const WIDE: usize = 256;
+
 pub struct Scene {
     /// RGB, 0..=1. Rows by columns.
     pub pixels: Vec<[f32; 3]>,
@@ -23,9 +28,9 @@ pub struct Scene {
 impl Scene {
     /// The picture and next to it the truth, to look at.
     pub fn to_image(&self) -> RgbImage {
-        RgbImage::from_fn(2 * COLUMNS as u32, ROWS as u32, |x, y| {
-            let at = y as usize * COLUMNS + x as usize % COLUMNS;
-            image::Rgb(if (x as usize) < COLUMNS {
+        RgbImage::from_fn(2 * WIDE as u32, HIGH as u32, |x, y| {
+            let at = y as usize * WIDE + x as usize % WIDE;
+            image::Rgb(if (x as usize) < WIDE {
                 self.pixels[at].map(|v| (v * 255.0) as u8)
             } else {
                 self.paint[at].map_or([90, 0, 90], Paint::colour)
@@ -86,19 +91,24 @@ impl Crew {
         // Half of the time nothing covers the real paint.
         let untouched = rng.bool() && there.iter().any(|p| p.is_some_and(|p| p != Paint::Nothing));
         let mirror = rng.bool();
-        let source = |at: usize| if mirror { at / COLUMNS * COLUMNS + COLUMNS - 1 - at % COLUMNS } else { at };
+        // Rather near the middle, where the road is.
+        let corner = [rng.usize(..=ROWS - HIGH), (rng.usize(..=COLUMNS - WIDE) + rng.usize(..=COLUMNS - WIDE)) / 2];
+        let source = |at: usize| {
+            let column = if mirror { WIDE - 1 - at % WIDE } else { at % WIDE };
+            (at / WIDE + corner[0]) * COLUMNS + column + corner[1]
+        };
         let mut pixels: Vec<[f32; 3]> =
-            (0..ROWS * COLUMNS).map(|at| view.pixels[source(at)].map(|v| f32::from(v) / 255.0)).collect();
-        let mut paint: Vec<_> = (0..ROWS * COLUMNS).map(|at| there[source(at)]).collect();
+            (0..HIGH * WIDE).map(|at| view.pixels[source(at)].map(|v| f32::from(v) / 255.0)).collect();
+        let mut paint: Vec<_> = (0..HIGH * WIDE).map(|at| there[source(at)]).collect();
 
         if rng.f32() < 0.5 {
             sunshine(&mut pixels, rng);
         }
-        let road = Road::random(rng);
+        let road = Road::random(rng, corner);
         let shapes = if untouched { Vec::new() } else { road.markings(rng) };
         let coat = Coat::random(rng);
         for (kind, outline) in shapes {
-            coat.apply(&road.bend(&outline), kind, &mut pixels, &mut paint, &|at| view.seen[source(at)]);
+            coat.apply(&road.bend(&outline), kind, corner, &mut pixels, &mut paint, &|at| view.seen[source(at)]);
         }
         develop(&mut pixels, rng);
         Scene { pixels, paint }
@@ -221,15 +231,17 @@ fn near(set: &[bool], at: usize) -> bool {
 
 /// Where the lanes go. Shapes are drawn as if it went straight ahead, then bent.
 struct Road {
-    /// Of its middle at the car, metres.
-    shift: f64,
+    /// Metres to the right and ahead of the camera. It turns around this place.
+    middle: Point,
     angle: f64,
     curve: f64,
 }
 
 impl Road {
-    fn random(rng: &mut Rng) -> Self {
+    /// Through the piece of the view at `corner`.
+    fn random(rng: &mut Rng, corner: [usize; 2]) -> Self {
         let mut around = |by: f64| (rng.f64() * 2.0 - 1.0) * by;
+        let [right, forward] = place((corner[0] + HIGH / 2) as f64, (corner[1] + WIDE / 2) as f64);
         let turn = around(1.0);
         // Mostly straight, sometimes a bend or a junction seen from the side.
         let (angle, curve) = match around(1.0).abs() {
@@ -237,7 +249,7 @@ impl Road {
             x if x < 0.9 => (around(0.2), turn * 0.02),
             _ => (around(1.4), 0.0),
         };
-        Self { shift: around(3.0), angle, curve }
+        Self { middle: [right + around(3.0), forward], angle, curve }
     }
 
     fn bend(&self, outline: &[Point]) -> Vec<Point> {
@@ -248,11 +260,11 @@ impl Road {
             for step in 0..steps {
                 let part = step as f64 / steps as f64;
                 let [x, z] = [0, 1].map(|k| a[k] + (b[k] - a[k]) * part);
-                // Turned around a place in the middle of the picture.
+                // Shapes have it 16 m ahead.
                 let along = z - 16.0;
                 let (sin, cos) = self.angle.sin_cos();
-                let x = x + self.shift + self.curve * along * along / 2.0;
-                bent.push([x * cos + along * sin, 16.0 + along * cos - x * sin]);
+                let x = x + self.curve * along * along / 2.0;
+                bent.push([self.middle[0] + x * cos + along * sin, self.middle[1] + along * cos - x * sin]);
             }
         }
         bent
@@ -332,18 +344,18 @@ fn sunshine(pixels: &mut [[f32; 3]], rng: &mut Rng) {
         let gain = if rng.bool() { 0.5 + 0.35 * rng.f32() } else { 1.2 + 0.6 * rng.f32() };
         let warm = 1.0 + 0.12 * rng.f32();
         // Rows of its middle and half its depth, from a pole to a house.
-        let (middle, half) = (rng.f32() * ROWS as f32, 1.0 + 25.0 * rng.f32().powi(3));
+        let (middle, half) = (rng.f32() * HIGH as f32, 1.0 + 25.0 * rng.f32().powi(3));
         let slope = (rng.f32() - 0.5) * 0.8;
         let (wave, phase) = (0.02 + 0.08 * rng.f32(), 6.3 * rng.f32());
         let swing = 5.0 * rng.f32().powi(2);
-        let (from, to) = (rng.i32(-100..COLUMNS as i32 / 2), rng.i32(COLUMNS as i32 / 2..COLUMNS as i32 + 100));
+        let (from, to) = (rng.i32(-100..WIDE as i32 / 2), rng.i32(WIDE as i32 / 2..WIDE as i32 + 100));
         let soft = 0.6 + 2.0 * rng.f32();
         for (at, pixel) in pixels.iter_mut().enumerate() {
-            let (row, column) = ((at / COLUMNS) as f32, (at % COLUMNS) as f32);
+            let (row, column) = ((at / WIDE) as f32, (at % WIDE) as f32);
             if !(from..to).contains(&(column as i32)) {
                 continue;
             }
-            let centre = middle + (column - COLUMNS as f32 / 2.0) * slope * 0.5 + swing * (column * wave + phase).sin();
+            let centre = middle + (column - WIDE as f32 / 2.0) * slope * 0.5 + swing * (column * wave + phase).sin();
             let share = ((half - (row - centre).abs()) / soft + 0.5).clamp(0.0, 1.0);
             let gain = 1.0 + (gain - 1.0) * share;
             let warm = if gain > 1.0 { 1.0 + (warm - 1.0) * share } else { 1.0 };
@@ -434,7 +446,7 @@ impl Coat {
         // From worn paint that hardly stands out to new paint.
         let bright = 1.12 + 1.4 * rng.f32().powf(1.3);
         let tint = if rng.f32() < 0.12 { [1.05, 0.95, 0.45] } else { [0; 3].map(|_| 0.94 + 0.12 * rng.f32()) };
-        let grain = (0..(ROWS / PATCH + 2) * (COLUMNS / PATCH + 2)).map(|_| rng.f32()).collect();
+        let grain = (0..(HIGH / PATCH + 2) * (WIDE / PATCH + 2)).map(|_| rng.f32()).collect();
         Self { gain: tint.map(|t| (bright * t).max(0.8)), wear: 0.8 * rng.f32().powi(2), grain }
     }
 
@@ -442,7 +454,7 @@ impl Coat {
     fn grain(&self, row: usize, column: usize) -> f32 {
         let (r, c) = (row / PATCH, column / PATCH);
         let (fr, fc) = ((row % PATCH) as f32 / PATCH as f32, (column % PATCH) as f32 / PATCH as f32);
-        let at = |r: usize, c: usize| self.grain[r * (COLUMNS / PATCH + 2) + c];
+        let at = |r: usize, c: usize| self.grain[r * (WIDE / PATCH + 2) + c];
         (at(r, c) * (1.0 - fc) + at(r, c + 1) * fc) * (1.0 - fr)
             + (at(r + 1, c) * (1.0 - fc) + at(r + 1, c + 1) * fc) * fr
     }
@@ -451,20 +463,23 @@ impl Coat {
         &self,
         outline: &[Point],
         kind: Paint,
+        corner: [usize; 2],
         pixels: &mut [[f32; 3]],
         paint: &mut [Option<Paint>],
         seen: &dyn Fn(usize) -> bool,
     ) {
         const FINE: usize = 4;
-        // On the grid: columns, and rows from the far end.
-        let points: Vec<Point> =
-            outline.iter().map(|[x, z]| [x / COLUMN + COLUMNS as f64 / 2.0, ROWS as f64 - (z - NEAR) / ROW]).collect();
+        // In the picture: columns, and rows from the far end.
+        let [first_row, first_column] = corner.map(|c| c as f64);
+        let column = |x: f64| x / COLUMN + COLUMNS as f64 / 2.0 - first_column;
+        let row = |z: f64| ROWS as f64 - (z - NEAR) / ROW - first_row;
+        let points: Vec<Point> = outline.iter().map(|[x, z]| [column(*x), row(*z)]).collect();
         let range = |k: usize, limit: usize, margin: f64| {
             let low = points.iter().map(|p| p[k]).fold(f64::MAX, f64::min) - margin;
             let high = points.iter().map(|p| p[k]).fold(f64::MIN, f64::max) + margin;
             (low.clamp(0.0, limit as f64) as usize, high.clamp(0.0, limit as f64).ceil() as usize)
         };
-        let ((left, right), (top, bottom)) = (range(0, COLUMNS, 1.0), range(1, ROWS, 4.0));
+        let ((left, right), (top, bottom)) = (range(0, WIDE, 1.0), range(1, HIGH, 4.0));
         if left >= right || top >= bottom {
             return;
         }
@@ -489,10 +504,10 @@ impl Coat {
         }
         for row in top..bottom {
             // A pixel far away covers more of the road, so paint is blurred along it.
-            let forward = NEAR + (ROWS - row) as f64 * ROW;
+            let forward = NEAR + (ROWS - row - corner[0]) as f64 * ROW;
             let blur = ((forward * forward / 2116.0 / ROW / 2.0) as usize).min(3);
             for column in left..right {
-                let at = row * COLUMNS + column;
+                let at = row * WIDE + column;
                 if !seen(at) {
                     continue;
                 }

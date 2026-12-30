@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::atlas::{Layer, Marking};
-use crate::lanes::Pattern;
+use crate::lanes::{Lane, Pattern};
 use crate::locate::{Located, PixelBox};
 use crate::paint::Paint;
 use crate::track::Pose;
@@ -40,7 +40,8 @@ pub struct Sign<'a> {
     pub class: &'a str,
     /// When the car last saw it, in seconds of video.
     pub time: f64,
-    pub at: Located,
+    /// Without it, the sign is in the video but not on the map.
+    pub at: Option<Located>,
     /// Of the finder, 0 to 1.
     pub score: Option<f32>,
     /// Milliseconds and box in each frame that shows it, to look it up in the video.
@@ -50,16 +51,16 @@ pub struct Sign<'a> {
 pub fn signs(signs: &[Sign]) -> Value {
     let features = signs.iter().map(|Sign { id, class, time, at, score, views }| {
         feature(
-            json!({ "type": "Point", "coordinates": [round(at.longitude, 7), round(at.latitude, 7)] }),
+            json!(at.map(|at| json!({ "type": "Point", "coordinates": [round(at.longitude, 7), round(at.latitude, 7)] }))),
             json!({
                 "kind": "sign",
                 "id": id,
                 "class": class,
                 "time_s": round(*time, 3),
-                "std_m": round(at.std, 2),
-                "misfit": round(at.misfit, 2),
-                "height_m": round(at.height, 1),
-                "size_m": at.size.map(|side| round(side, 2)),
+                "std_m": at.map(|at| round(at.std, 2)),
+                "misfit": at.map(|at| round(at.misfit, 2)),
+                "height_m": at.map(|at| round(at.height, 1)),
+                "size_m": at.map(|at| at.size.map(|side| round(side, 2))),
                 "views": views.iter().map(|(ms, b)| json!({ "ms": ms, "box": b.map(|v| round(v, 1)) })).collect::<Vec<_>>(),
                 "score": score.map(|s| round(f64::from(s), 2)),
             }),
@@ -68,9 +69,31 @@ pub fn signs(signs: &[Sign]) -> Value {
     json!({ "type": "FeatureCollection", "features": features.collect::<Vec<_>>() })
 }
 
-pub fn markings(markings: &[Marking]) -> Value {
+fn pattern(pattern: Pattern) -> &'static str {
+    if pattern == Pattern::Solid { "solid" } else { "dashed" }
+}
+
+pub fn markings(markings: &[Marking], lanes: &[Lane]) -> Value {
+    let line = |points: &[(f64, f64)]| -> Vec<_> {
+        points.iter().map(|(lat, lon)| json!([round(*lon, 7), round(*lat, 7)])).collect()
+    };
+    let lanes = lanes.iter().map(|lane| {
+        feature(
+            json!({ "type": "LineString", "coordinates": line(&lane.points) }),
+            json!({
+                "kind": "lane",
+                "place": lane.place,
+                "left": pattern(lane.left),
+                "right": pattern(lane.right),
+                "width_m": round(lane.width, 2),
+                "length_m": round(lane.length, 1),
+                "hidden_m": round(lane.hidden, 1),
+                "time_s": round(lane.time, 1),
+            }),
+        )
+    });
     let features = markings.iter().map(|m| {
-        let mut points: Vec<_> = m.points.iter().map(|(lat, lon)| json!([round(*lon, 7), round(*lat, 7)])).collect();
+        let mut points = line(&m.points);
         let geometry = if m.layer == Layer::Marking && m.kind == Paint::Line {
             json!({ "type": "LineString", "coordinates": points })
         } else {
@@ -83,7 +106,7 @@ pub fn markings(markings: &[Marking]) -> Value {
             json!({
                 "kind": if m.layer == Layer::Paint { "paint" } else { "marking" },
                 "class": m.kind.name(),
-                "pattern": m.pattern.map(|p| if p == Pattern::Solid { "solid" } else { "dashed" }),
+                "pattern": m.pattern.map(pattern),
                 "dash_m": dashes.map(|d| d.0),
                 "gap_m": dashes.map(|d| d.1),
                 "double": m.double,
@@ -96,7 +119,7 @@ pub fn markings(markings: &[Marking]) -> Value {
             }),
         )
     });
-    json!({ "type": "FeatureCollection", "features": features.collect::<Vec<_>>() })
+    json!({ "type": "FeatureCollection", "features": features.chain(lanes).collect::<Vec<_>>() })
 }
 
 fn feature(geometry: Value, properties: Value) -> Value {

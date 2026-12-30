@@ -34,8 +34,8 @@ const FAINT: f32 = 0.25;
 /// Below this speed there is a lot to see and it keeps changing, metres per second.
 const SLOW: f64 = 20.0;
 /// Random pieces per frame there, and the chance of one elsewhere.
-const STREET: usize = 5;
-const MOTORWAY: f32 = 0.5;
+const STREET: usize = 2;
+const MOTORWAY: f32 = 0.35;
 /// Chance of a motorway frame to become a view of the road from above. One is much like the next.
 const ROADS: f64 = 0.2;
 /// Time between lines of the log and saved models.

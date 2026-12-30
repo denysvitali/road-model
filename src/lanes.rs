@@ -2,7 +2,7 @@
 //! almost straight, and each is followed as far as it goes.
 
 use crate::atlas::{YELLOW, blue, road_blue, simplify};
-use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, View};
+use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, Tilt, View};
 use crate::paint::{COARSE, Paint};
 use crate::track::{LocalFrame, Pose};
 
@@ -10,7 +10,7 @@ use crate::track::{LocalFrame, Pose};
 const STEP: f64 = 0.25;
 const ACROSS: f64 = 0.05;
 /// To either side of the car's way, metres.
-const HALF: f64 = 7.0;
+const HALF: f64 = 13.0;
 const WIDE: usize = (2.0 * HALF / ACROSS) as usize;
 /// Frames farther apart than this, in metres or seconds, are different stretches.
 const APART: (f64, f64) = (60.0, 4.0);
@@ -22,14 +22,56 @@ const WIDEST: f64 = 0.6;
 const DOUBLE: f64 = 0.33;
 /// How far a line may be from where it was headed, metres: positions of frames jitter.
 const STRAY: f64 = 0.3;
-/// A line ends if there is no paint for this long, metres. Gaps of dashes are up to 7.5 m, and
-/// between views there is a stretch that nobody sees.
-const GAP: f64 = 14.0;
-/// Shorter lines, or such with less paint, are dirt, metres.
-const SHORTEST: f64 = 12.0;
-const LEAST_PAINT: f64 = 5.0;
-/// Least share of paint where one could see it. Dashes of 3 m with gaps of 4.5 m have 0.4.
-const LEAST_SHARE: f64 = 0.25;
+/// The same for each metre since its last paint, and the most it may be.
+const STRAY_ON: f64 = 0.015;
+const STRAY_MOST: f64 = 0.7;
+/// What it takes to be a line.
+struct Rules {
+    /// It ends if there is no paint for this long where one could see it, metres.
+    gap: f64,
+    /// Shorter lines, or such with less paint, are dirt, metres.
+    shortest: f64,
+    least_paint: f64,
+    /// Least share of paint where one could see it.
+    least_share: f64,
+    /// How many times more paint than the road beside it has.
+    contrast: f64,
+    /// Nearest clear line, metres.
+    apart: f64,
+    /// Where there are this many clear lines, one sees well, and the rest is dirt.
+    enough: usize,
+    /// Over this length it is smoothed, metres.
+    smooth: f64,
+}
+/// Gaps of dashes are up to 7.5 m. Dashes of 3 m with gaps of 4.5 m have a share of 0.4.
+const CLEAR: Rules = Rules {
+    gap: 12.0,
+    shortest: 12.0,
+    least_paint: 5.0,
+    least_share: 0.25,
+    contrast: 0.0,
+    apart: SAME,
+    enough: usize::MAX,
+    smooth: 5.0,
+};
+/// Against the sun just bits of a line are seen, but over a long way they are still in a row.
+const FAINT: Rules = Rules {
+    gap: 40.0,
+    shortest: 60.0,
+    least_paint: 4.0,
+    least_share: 0.05,
+    contrast: 4.0,
+    apart: 2.2,
+    enough: 3,
+    smooth: 20.0,
+};
+/// The road beside a line, from its middle, metres.
+const BESIDE: (f64, f64) = (0.6, 1.4);
+/// Nobody sees the road at the sides between two frames of a fast car. No line goes on after more
+/// than this, metres.
+const UNSEEN: f64 = 45.0;
+/// A line keeps its drift to the side for this long, metres. After that the car's way tells better.
+const AHEAD: f64 = 8.0;
 /// A line drifts to the side by less than this per metre, except in short pieces of dirt.
 const DRIFT: f64 = 0.12;
 /// From this share of paint on a line is solid. Some of it is always worn or hidden.
@@ -41,9 +83,12 @@ const NO_DASH: f64 = 9.0;
 const SAME: f64 = 0.55;
 /// Holes up to this length are wear, metres.
 const WORN: f64 = 0.75;
-/// Over this length a line is smoothed, metres.
-const SMOOTH: f64 = 5.0;
-
+/// Narrowest and widest lane, between the middles of its lines, metres.
+const LANE: (f64, f64) = (2.3, 4.8);
+/// Shorter lanes are gaps between other things, metres.
+const SHORTEST_LANE: f64 = 20.0;
+/// A lane that comes back within this was hidden, by a lorry say, and has not ended, metres.
+const HIDDEN: f64 = 100.0;
 type Point = [f64; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,6 +108,26 @@ pub struct Line {
     pub yellow: bool,
     /// Share of paint where one could see it.
     pub score: f64,
+    /// When the car was there, seconds of video.
+    pub time: f64,
+    /// Row of the strip it starts in, and metres to the right of the car's way from there on.
+    first: usize,
+    course: Vec<f64>,
+}
+
+/// The road between two lines beside each other.
+pub struct Lane {
+    /// Its middle, latitude and longitude.
+    pub points: Vec<(f64, f64)>,
+    pub length: f64,
+    /// Metres of it where a line was hidden, or worn away.
+    pub hidden: f64,
+    /// Between the middles of its lines, metres.
+    pub width: f64,
+    pub left: Pattern,
+    pub right: Pattern,
+    /// Lanes from the car's own: 0 is that, -1 the next to the left.
+    pub place: i32,
     /// When the car was there, seconds of video.
     pub time: f64,
 }
@@ -100,23 +165,40 @@ impl Lanes {
         Self { ground, strips: strips.collect() }
     }
 
-    pub fn add(&mut self, view: &View, paint: &[Paint], camera: Point, heading: f64, ms: u64) {
+    /// Returns how the car leaned, as far as the lines tell.
+    pub fn add(&mut self, view: &View, paint: &[Paint], camera: Point, heading: f64, ms: u64) -> Tilt {
         let found = self.strips.iter_mut().find_map(|strip| {
             let frame = strip.frames.binary_search_by_key(&ms, |f| f.0).ok()?;
             Some((strip.frames[frame].1, strip))
         });
-        let Some((along, strip)) = found else { return };
+        let Some((along, strip)) = found else { return Tilt::default() };
         let road = road_blue(view, paint);
         let (sin, cos) = heading.sin_cos();
         let from = ((along + NEAR) / STEP) as usize;
         let to = ((along + NEAR + ROWS as f64 * ROW + 2.0) / STEP) as usize;
+        let known = strip.frames[strip.frames.len() - 1].1;
+        let tilt = tilt(paint, |[right, forward]| {
+            let (east, north) = (right * cos + forward * sin, forward * cos - right * sin);
+            let mut at = along + forward;
+            let mut aside = (0.0, 0.0);
+            for _ in 0..3 {
+                let (centre, direction, _) = strip.path[((at / STEP) as usize).min(strip.path.len() - 1)];
+                let (dx, dy) = (camera[0] + east - centre[0], camera[1] + north - centre[1]);
+                let (s, c) = direction.sin_cos();
+                at = (at / STEP).floor() * STEP + dx * s + dy * c;
+                aside = (dx * c - dy * s, direction - heading);
+            }
+            // Where the car goes after the last frame is a guess.
+            (at <= known).then_some(aside)
+        });
         for row in from..to.min(strip.path.len()) {
             let (centre, direction, _) = strip.path[row];
             let (dx, dy) = (direction.cos(), -direction.sin());
             for column in 0..WIDE {
                 let aside = (column as f64 + 0.5) * ACROSS - HALF;
                 let (east, north) = (centre[0] + aside * dx - camera[0], centre[1] + aside * dy - camera[1]);
-                let (right, forward) = (east * cos - north * sin, east * sin + north * cos);
+                let place = [east * cos - north * sin, east * sin + north * cos];
+                let [right, forward] = tilt.shown(place);
                 let (r, c) = (ROWS as f64 - (forward - NEAR) / ROW, right / COLUMN + COLUMNS as f64 / 2.0);
                 if r < 0.0 || c < 0.0 || r >= ROWS as f64 || c >= COLUMNS as f64 {
                     continue;
@@ -133,11 +215,68 @@ impl Lanes {
                 }
             }
         }
+        tilt
     }
 
-    pub fn lines(&self) -> Vec<Line> {
-        self.strips.iter().flat_map(|strip| strip.lines(self.ground)).collect()
+    pub fn find(&self) -> (Vec<Line>, Vec<Lane>) {
+        let (mut lines, mut lanes) = (Vec::new(), Vec::new());
+        for strip in &self.strips {
+            let here = strip.lines(self.ground);
+            lanes.extend(strip.lanes(&here, self.ground));
+            lines.extend(here);
+        }
+        (lines, lanes)
     }
+}
+
+/// The lean that makes lines run along the road. `aside` tells how far to the right of the car's
+/// way a place is, and how much that has turned there, if anybody knows.
+fn tilt(paint: &[Paint], aside: impl Fn(Point) -> Option<(f64, f64)>) -> Tilt {
+    /// Largest lean, usual lean, and how fine to look.
+    const TURN: (f64, f64, f64) = (0.03, 0.012, 0.0025);
+    const PITCH: (f64, f64, f64) = (0.006, 0.0025, 0.0005);
+    /// What an unusual lean costs, as a share of how well lines fit.
+    const COST: f64 = 0.03;
+    /// Fewer places with paint say nothing. More than this are no better.
+    const PLACES: (usize, usize) = (150, 800);
+    const BIN: f64 = 0.1;
+    let columns = COLUMNS / COARSE;
+    let cells: Vec<_> = (0..paint.len()).filter(|&cell| paint[cell] == Paint::Line).collect();
+    let middle = |cell: usize| {
+        let fine = |at: usize| (at * COARSE) as f64 + COARSE as f64 / 2.0;
+        crate::ground::place(fine(cell / columns), fine(cell % columns))
+    };
+    let places: Vec<_> =
+        cells.iter().step_by(cells.len().div_ceil(PLACES.1).max(1)).map(|&cell| middle(cell)).collect();
+    let known = |place: Point| {
+        let (aside, turned) = aside(place)?;
+        Some((place, aside, turned.sin_cos()))
+    };
+    let places: Vec<_> = places.into_iter().filter_map(known).collect();
+    if places.len() < PLACES.0 {
+        return Tilt::default();
+    }
+    // Lines along the road fill few bins to the side of the car's way, and fill them well.
+    let mut bins = vec![0.0f64; (2.0 * HALF / BIN) as usize + 2];
+    let mut fit = |tilt: Tilt| {
+        bins.fill(0.0);
+        for (place, aside, (sin, cos)) in &places {
+            let real = tilt.real(*place);
+            let aside = aside + (real[0] - place[0]) * cos - (real[1] - place[1]) * sin;
+            let at = ((aside + HALF) / BIN).clamp(0.0, 2.0 * HALF / BIN);
+            bins[at as usize] += 1.0 - at.fract();
+            bins[at as usize + 1] += at.fract();
+        }
+        let unusual = (tilt.turn / TURN.1).powi(2) + (tilt.pitch / PITCH.1).powi(2);
+        bins.iter().map(|b| b * b).sum::<f64>() * (1.0 - COST * unusual)
+    };
+    let steps = |(most, _, step): (f64, f64, f64)| {
+        let count = (most / step).round() as i32;
+        (-count..=count).map(move |i| f64::from(i) * step)
+    };
+    let all = steps(TURN).flat_map(|turn| steps(PITCH).map(move |pitch| Tilt { turn, pitch }));
+    let fits = all.map(|tilt| (fit(tilt), tilt));
+    fits.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, tilt)| tilt).unwrap_or_default()
 }
 
 /// A place on the car's way, its direction in radians and when the car was there.
@@ -202,20 +341,24 @@ fn unroll(run: &[Pose], place: impl Fn(&Pose) -> Point) -> (Vec<Step>, Vec<(u64,
 }
 
 /// A line while it is followed: row, metres to the right of the path, and width.
-struct Trail(Vec<(usize, f64, f64)>);
+struct Trail {
+    paint: Vec<(usize, f64, f64)>,
+    /// Rows since its last paint in which one could have seen some.
+    blank: usize,
+}
 
 impl Trail {
     /// Where it should be in a row.
     fn expected(&self, row: usize) -> f64 {
-        let last = self.0[self.0.len() - 1];
+        let last = self.paint[self.paint.len() - 1];
         // Straight on from its last ten metres, if there is enough of them to tell.
-        let recent = self.0.iter().rev().take_while(|p| last.0 - p.0 <= (10.0 / STEP) as usize);
+        let recent = self.paint.iter().rev().take_while(|p| last.0 - p.0 <= (10.0 / STEP) as usize);
         let points: Vec<_> = recent.map(|p| (p.0 as f64 * STEP, p.1)).collect();
         if points.len() < (3.0 / STEP) as usize {
             return last.1;
         }
         let (value, slope) = straight(&points, last.0 as f64 * STEP, |_| 1.0);
-        value + slope.clamp(-DRIFT, DRIFT) * (row - last.0) as f64 * STEP
+        value + slope.clamp(-DRIFT, DRIFT) * ((row - last.0) as f64 * STEP).min(AHEAD)
     }
 }
 
@@ -256,22 +399,45 @@ impl Strip {
     }
 
     fn lines(&self, ground: LocalFrame) -> Vec<Line> {
+        // Where there is a clear line, by row.
+        let mut taken = vec![Vec::new(); self.path.len()];
+        let mut lines = Vec::new();
+        for rules in [&CLEAR, &FAINT] {
+            let trails = self.without_twins(self.trails(rules, &taken), rules);
+            let found: Vec<_> = trails.iter().flat_map(|trail| self.line(trail, rules, ground)).collect();
+            for line in &found {
+                line.course.iter().enumerate().for_each(|(i, aside)| taken[line.first + i].push(*aside));
+            }
+            lines.extend(found);
+        }
+        lines
+    }
+
+    /// Paint in a row, away from what is `taken`.
+    fn trails(&self, rules: &Rules, taken: &[Vec<f64>]) -> Vec<Trail> {
         let mut open: Vec<Trail> = Vec::new();
         let mut done = Vec::new();
         for row in 0..self.path.len() {
-            let (going, ended): (Vec<_>, Vec<_>) =
-                open.into_iter().partition(|t: &Trail| (row - t.0[t.0.len() - 1].0) as f64 * STEP <= GAP);
+            let (going, ended): (Vec<_>, Vec<_>) = open.into_iter().partition(|t: &Trail| {
+                let since = row - t.paint[t.paint.len() - 1].0;
+                t.blank as f64 * STEP <= rules.gap && since as f64 * STEP <= UNSEEN
+            });
             done.extend(ended);
             open = going;
-            let bits = self.bits(row);
+            let mut bits = self.bits(row);
+            bits.retain(|bit| {
+                taken[row].len() < rules.enough && taken[row].iter().all(|line| (line - bit.0).abs() >= rules.apart)
+            });
             let mut pairs = Vec::new();
             for (i, trail) in open.iter().enumerate() {
                 let expected = trail.expected(row);
+                let since = (row - trail.paint[trail.paint.len() - 1].0) as f64 * STEP;
+                let stray = (STRAY + STRAY_ON * since).min(STRAY_MOST);
                 for (k, bit) in bits.iter().enumerate() {
                     let off = (bit.0 - expected).abs();
-                    if off <= STRAY {
+                    if off <= stray {
                         // Of two that fit, the longer line goes on.
-                        pairs.push((off - 0.001 * trail.0.len().min(100) as f64, i, k));
+                        pairs.push((off - 0.001 * trail.paint.len().min(100) as f64, i, k));
                     }
                 }
             }
@@ -280,29 +446,56 @@ impl Strip {
             for (_, i, k) in pairs {
                 if !trails[i] && !used[k] {
                     (trails[i], used[k]) = (true, true);
-                    open[i].0.push((row, bits[k].0, bits[k].1));
+                    open[i].paint.push((row, bits[k].0, bits[k].1));
+                    open[i].blank = 0;
                 }
             }
-            open.extend((0..bits.len()).filter(|&k| !used[k]).map(|k| Trail(vec![(row, bits[k].0, bits[k].1)])));
+            for (trail, _) in open.iter_mut().zip(&trails).filter(|(_, painted)| !**painted) {
+                let column = ((trail.expected(row) + HALF) / ACROSS).clamp(0.0, WIDE as f64 - 1.0) as usize;
+                trail.blank += usize::from(self.seen[row * WIDE + column] > 0);
+            }
+            open.extend(
+                (0..bits.len())
+                    .filter(|&k| !used[k])
+                    .map(|k| Trail { paint: vec![(row, bits[k].0, bits[k].1)], blank: 0 }),
+            );
         }
         done.extend(open);
-        self.without_twins(done).iter().flat_map(|trail| self.line(trail, ground)).collect()
+        done
+    }
+
+    /// How many times more paint a course has than the road beside it.
+    fn contrast(&self, first: usize, course: &[(f64, f64)]) -> f64 {
+        let share = |from: f64, to: f64| {
+            let (mut paint, mut seen) = (0.0, 0.0);
+            for (i, (aside, _)) in course.iter().enumerate() {
+                let at = |d: f64| ((aside + d + HALF) / ACROSS).clamp(0.0, WIDE as f64) as usize;
+                for cell in (first + i) * WIDE + at(from)..(first + i) * WIDE + at(to) {
+                    seen += f64::from(u8::from(self.seen[cell] > 0));
+                    paint += f64::from(u8::from(self.paint[cell] > 0));
+                }
+            }
+            paint / f64::max(seen, 1.0)
+        };
+        let beside = (share(-BESIDE.1, -BESIDE.0) + share(BESIDE.0, BESIDE.1)) / 2.0;
+        share(-STRAY, STRAY) / beside.max(1e-6)
     }
 
     /// Leaves out lines that run beside a better one all the way.
-    fn without_twins(&self, mut trails: Vec<Trail>) -> Vec<Trail> {
-        trails.retain(|t| t.0.len() as f64 * STEP >= LEAST_PAINT);
-        trails.sort_by_key(|t| std::cmp::Reverse(t.0.len()));
+    fn without_twins(&self, mut trails: Vec<Trail>, rules: &Rules) -> Vec<Trail> {
+        trails.retain(|t| t.paint.len() as f64 * STEP >= rules.least_paint);
+        trails.sort_by_key(|t| std::cmp::Reverse(t.paint.len()));
         // Rows by their number, to look up where a line is.
         let mut taken: Vec<Vec<f64>> = vec![Vec::new(); self.path.len()];
         let mut kept = Vec::new();
         for trail in trails {
-            let beside = |&&(row, aside, _): &&(usize, f64, f64)| taken[row].iter().any(|t| (t - aside).abs() < SAME);
-            if trail.0.iter().filter(beside).count() * 2 > trail.0.len() {
+            let beside =
+                |&&(row, aside, _): &&(usize, f64, f64)| taken[row].iter().any(|t| (t - aside).abs() < rules.apart);
+            if trail.paint.iter().filter(beside).count() * 2 > trail.paint.len() {
                 continue;
             }
             // Also in its gaps, where it is on the straight way between its paint.
-            for pair in trail.0.windows(2) {
+            for pair in trail.paint.windows(2) {
                 let ((a, from, _), (b, to, _)) = (pair[0], pair[1]);
                 for (i, row) in taken[a..b].iter_mut().enumerate() {
                     row.push(from + (to - from) * i as f64 / (b - a) as f64);
@@ -314,20 +507,26 @@ impl Strip {
     }
 
     /// The parts of a trail that are lines, each solid or dashed.
-    fn line(&self, Trail(trail): &Trail, ground: LocalFrame) -> Vec<Line> {
+    fn line(&self, Trail { paint: trail, .. }: &Trail, rules: &Rules, ground: LocalFrame) -> Vec<Line> {
         let (first, last) = (trail[0].0, trail[trail.len() - 1].0);
-        if (last - first + 1) as f64 * STEP < SHORTEST {
+        if (last - first + 1) as f64 * STEP < rules.shortest {
             return Vec::new();
         }
         let points: Vec<_> = trail.iter().map(|p| (p.0 as f64 * STEP, p.1)).collect();
         // Only what is near counts, so look at no more.
         let smooth = |row: usize| {
             let along = row as f64 * STEP;
-            let from = points.partition_point(|p| p.0 < along - 4.0 * SMOOTH);
-            let to = points.partition_point(|p| p.0 <= along + 4.0 * SMOOTH);
-            straight(&points[from..to], along, |d| (-(d / SMOOTH).powi(2)).exp() + 1e-6)
+            // Also the paint before and after a long gap.
+            let next = points.partition_point(|p| p.0 < along);
+            let from = points.partition_point(|p| p.0 < along - 4.0 * rules.smooth).min(next.saturating_sub(1));
+            let to = points.partition_point(|p| p.0 <= along + 4.0 * rules.smooth).max((next + 1).min(points.len()));
+            straight(&points[from..to], along, |d| (-(d / rules.smooth).powi(2)).exp() + 1e-6)
         };
         let course: Vec<_> = (first..=last).map(smooth).collect();
+
+        if rules.contrast > 0.0 && self.contrast(first, &course) < rules.contrast {
+            return Vec::new();
+        }
 
         // Along it: is there paint, none, or has nobody looked?
         let mut painted = trail.iter().map(|p| p.0).peekable();
@@ -344,14 +543,17 @@ impl Strip {
         fill(&mut state);
 
         let mut lines = Vec::new();
-        for (from, to) in parts(&state) {
+        // Too little is seen of a faint one to tell parts of it apart.
+        let parts = if rules.contrast > 0.0 { vec![(0, state.len())] } else { parts(&state) };
+        for (from, to) in parts {
             let part = &state[from..to];
             let count = |what: Option<bool>| part.iter().filter(|s| **s == what).count() as f64;
             let (paint, none) = (count(Some(true)), count(Some(false)));
             let score = paint / (paint + none).max(1.0);
             let length = (to - from) as f64 * STEP;
             let drift = course[from..to].iter().map(|c| c.1.abs()).sum::<f64>() / (to - from) as f64;
-            if length < SHORTEST || paint * STEP < LEAST_PAINT || score < LEAST_SHARE || drift > DRIFT {
+            if length < rules.shortest || paint * STEP < rules.least_paint || score < rules.least_share || drift > DRIFT
+            {
                 continue;
             }
             let here = || trail.iter().filter(|p| (first + from..first + to).contains(&p.0));
@@ -361,18 +563,9 @@ impl Strip {
             let blue = |p: &(usize, f64, f64)| self.blue[p.0 * WIDE + ((p.1 + HALF) / ACROSS) as usize];
             let mut blues: Vec<_> = here().map(blue).filter(|blue| *blue > 0).collect();
             blues.sort_unstable();
-            const EVERY: usize = 8;
-            let places: Vec<Point> = (from..to - 1)
-                .step_by(EVERY)
-                .chain([to - 1])
-                .map(|i| {
-                    let (centre, direction, _) = self.path[first + i];
-                    let aside = course[i].0;
-                    [centre[0] + aside * direction.cos(), centre[1] - aside * direction.sin()]
-                })
-                .collect();
+            let course: Vec<_> = course[from..to].iter().map(|c| c.0).collect();
             lines.push(Line {
-                points: simplify(&places, 0.05).into_iter().map(|p| ground.to_global(p)).collect(),
+                points: self.places(first + from, &course, ground),
                 length,
                 width,
                 double: width >= DOUBLE,
@@ -380,9 +573,103 @@ impl Strip {
                 yellow: blues.get(blues.len() / 2).is_some_and(|blue| f32::from(*blue) < 100.0 * YELLOW),
                 score,
                 time: self.path[first + (from + to) / 2].2,
+                first: first + from,
+                course,
             });
         }
         lines
+    }
+
+    /// On the map: what goes `course` metres to the right of the car's way, from row `first` on.
+    fn places(&self, first: usize, course: &[f64], ground: LocalFrame) -> Vec<(f64, f64)> {
+        const EVERY: usize = 8;
+        let last = course.len() - 1;
+        let place = |i: usize| {
+            let (centre, direction, _) = self.path[first + i];
+            [centre[0] + course[i] * direction.cos(), centre[1] - course[i] * direction.sin()]
+        };
+        let places: Vec<Point> = (0..last).step_by(EVERY).chain([last]).map(place).collect();
+        simplify(&places, 0.05).into_iter().map(|p| ground.to_global(p)).collect()
+    }
+
+    /// Pairs of lines beside each other, as long as they stay so.
+    fn lanes(&self, lines: &[Line], ground: LocalFrame) -> Vec<Lane> {
+        // In each row the lines from left to right.
+        let mut rows: Vec<Vec<(f64, usize)>> = vec![Vec::new(); self.path.len()];
+        for (i, line) in lines.iter().enumerate() {
+            for (row, aside) in line.course.iter().enumerate() {
+                rows[line.first + row].push((*aside, i));
+            }
+        }
+        // Lanes that go on: their lines, first row, and left and right edge in each row.
+        type Open = ((usize, usize), usize, Vec<(f64, f64)>);
+        let (mut open, mut done): (Vec<Open>, Vec<Open>) = (Vec::new(), Vec::new());
+        for (row, lines) in rows.iter_mut().enumerate() {
+            lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut here = Vec::new();
+            for pair in lines.windows(2) {
+                let ((left, a), (right, b)) = (pair[0], pair[1]);
+                if !(LANE.0..=LANE.1).contains(&(right - left)) {
+                    continue;
+                }
+                // Its lines may change, say from solid to dashed, while the lane goes on.
+                let same = |lane: &Open| {
+                    let (l, r) = lane.2[lane.2.len() - 1];
+                    (l - left).abs() < STRAY && (r - right).abs() < STRAY
+                };
+                let before = open.iter().position(same).map(|i| open.swap_remove(i));
+                let mut lane = before.unwrap_or(((a, b), row, Vec::new()));
+                lane.2.push((left, right));
+                here.push(lane);
+            }
+            done.append(&mut open);
+            open = here;
+        }
+        done.append(&mut open);
+        done.sort_by_key(|lane| lane.1);
+        // With the rows that were hidden.
+        let mut joined: Vec<(Open, usize)> = Vec::new();
+        for (lines, first, edges) in done {
+            let follows = |((_, start, before), _): &(Open, usize)| {
+                let (end, (l, r)) = (start + before.len(), before[before.len() - 1]);
+                let near = |a: f64, b: f64| (a - b).abs() < STRAY_MOST;
+                first >= end && (first - end) as f64 * STEP <= HIDDEN && near(l, edges[0].0) && near(r, edges[0].1)
+            };
+            // The one that ended last.
+            let before = joined.iter_mut().filter(|lane| follows(lane)).max_by_key(|lane| lane.0.1 + lane.0.2.len());
+            if let Some(((_, start, before), hidden)) = before {
+                let (gap, from, to) = (first - *start - before.len(), before[before.len() - 1], edges[0]);
+                let part = |i: usize| (i + 1) as f64 / (gap + 1) as f64;
+                before
+                    .extend((0..gap).map(|i| (from.0 + (to.0 - from.0) * part(i), from.1 + (to.1 - from.1) * part(i))));
+                before.extend(edges);
+                *hidden += gap;
+            } else {
+                joined.push(((lines, first, edges), 0));
+            }
+        }
+        joined.retain(|((_, _, edges), hidden)| (edges.len() - hidden) as f64 * STEP >= SHORTEST_LANE);
+
+        let lane = |(((left, right), first, edges), hidden): (Open, usize)| {
+            let middle: Vec<_> = edges.iter().map(|(l, r)| (l + r) / 2.0).collect();
+            let mut widths: Vec<_> = edges.iter().map(|(l, r)| r - l).collect();
+            widths.sort_by(f64::total_cmp);
+            let width = widths[widths.len() / 2];
+            let half = middle.len() / 2;
+            let mut asides = middle.clone();
+            asides.sort_by(f64::total_cmp);
+            Lane {
+                points: self.places(first, &middle, ground),
+                length: middle.len() as f64 * STEP,
+                hidden: hidden as f64 * STEP,
+                width,
+                left: lines[left].pattern,
+                right: lines[right].pattern,
+                place: (asides[half] / width).round() as i32,
+                time: self.path[first + half].2,
+            }
+        };
+        joined.into_iter().map(lane).collect()
     }
 }
 
@@ -408,7 +695,7 @@ fn parts(state: &[Option<bool>]) -> Vec<(usize, usize)> {
     // Short pieces between two of the other kind are no change of pattern.
     let mut joined: Vec<(usize, usize, bool)> = Vec::new();
     for part in parts {
-        let short = ((part.1 - part.0) as f64) * STEP < SHORTEST;
+        let short = ((part.1 - part.0) as f64) * STEP < CLEAR.shortest;
         match joined.last_mut() {
             Some(last) if short || last.2 == part.2 => last.1 = part.1,
             _ => joined.push(part),
@@ -456,8 +743,8 @@ mod tests {
     use super::*;
     use crate::telemetry::Telemetry;
 
-    /// Lines found on a bend of 200 m radius. `painted` tells by metres along and to the right.
-    fn drive(painted: impl Fn(f64, f64) -> bool) -> Vec<Line> {
+    /// Lines and lanes found on a bend of 200 m radius. `painted` tells by metres along and to the right.
+    fn drive(painted: impl Fn(f64, f64) -> bool) -> (Vec<Line>, Vec<Lane>) {
         const RADIUS: f64 = 200.0;
         let ground = LocalFrame::new(46.0, 9.0);
         let poses: Vec<_> = (0..12)
@@ -495,12 +782,12 @@ mod tests {
                 .collect();
             lanes.add(&view, &paint, camera, heading, crate::video::millis(pose.time));
         }
-        lanes.lines()
+        lanes.find()
     }
 
     #[test]
     fn follows_lines_around_a_bend() {
-        let mut lines = drive(|along, aside| {
+        let (mut lines, lanes) = drive(|along, aside| {
             let dash = along.rem_euclid(7.5) < 3.0;
             let dirt = (along - 60.0).abs() < 1.0 && (aside + 1.0).abs() < 0.1;
             (aside - 2.0).abs() < 0.08 || (aside + 2.0).abs() < 0.08 && dash || dirt
@@ -510,6 +797,10 @@ mod tests {
         assert!(lines[0].pattern == Pattern::Solid && lines[0].length > 200.0 && !lines[0].double);
         let Pattern::Dashed(Some((dash, gap))) = lines[1].pattern else { panic!("{:?}", lines[1].pattern) };
         assert!((dash - 3.0).abs() <= 0.5 && (gap - 4.5).abs() <= 0.5, "{dash} {gap}");
+        // The car drives between them.
+        assert_eq!(lanes.len(), 1);
+        assert!((lanes[0].width - 4.0).abs() < 0.1 && lanes[0].place == 0 && lanes[0].length > 190.0);
+        assert!(lanes[0].right == Pattern::Solid && lanes[0].left != Pattern::Solid);
         // On the circle it was painted on, and not made of hundreds of points.
         let ground = LocalFrame::new(46.0, 9.0);
         for &(latitude, longitude) in &lines[0].points {
@@ -520,10 +811,19 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_faint_line_in_a_row_of_specks() {
+        // A bit of paint every 15 m, and none in between.
+        let (lines, _) = drive(|along, right| (right - 1.8).abs() < 0.1 && along.rem_euclid(15.0) < 1.5);
+        assert_eq!(lines.len(), 1);
+        let line = &lines[0];
+        assert!(line.length > 60.0 && line.course.iter().all(|aside| (aside - 1.8).abs() < 0.2));
+    }
+
+    #[test]
     fn splits_where_the_pattern_changes() {
         // Solid up to 100 m, then dashes. Seen a second time half a metre beside it.
         let on = |along: f64| along < 100.0 || along.rem_euclid(7.5) < 3.0;
-        let mut lines = drive(|along, aside| {
+        let (mut lines, _) = drive(|along, aside| {
             let twin = (aside - 2.45).abs() < 0.06 && (40.0..60.0).contains(&along);
             (aside - 2.0).abs() < 0.08 && on(along) || twin
         });
@@ -535,11 +835,52 @@ mod tests {
     }
 
     #[test]
+    fn straightens_a_view() {
+        let lean = Tilt { turn: -0.01, pitch: 0.003 };
+        let columns = COLUMNS / COARSE;
+        let paint: Vec<_> = (0..ROWS / COARSE * columns)
+            .map(|cell| {
+                let (row, column) = (cell / columns * COARSE + 1, cell % columns * COARSE + 1);
+                let [right, _] = lean.real(crate::ground::place(row as f64, column as f64));
+                let line = [-9.4, -5.6, -1.9, 1.9].iter().any(|line| (right - line).abs() < 0.08);
+                if line { Paint::Line } else { Paint::Nothing }
+            })
+            .collect();
+        let found = tilt(&paint, |[right, _]| Some((right, 0.0)));
+        assert!((found.turn - lean.turn).abs() < 0.003 && (found.pitch - lean.pitch).abs() < 0.0008, "{found:?}");
+    }
+
+    #[test]
+    fn counts_lanes_from_the_car() {
+        // On the right of three lanes, with a hard shoulder. A solid line turns into dashes.
+        let (_, mut lanes) = drive(|along, aside| {
+            let on = |k: i32| (aside - 1.9 - 3.75 * f64::from(k)).abs() < 0.08;
+            let dash = along.rem_euclid(12.0) < 4.5;
+            on(0) && (along < 100.0 || dash) || on(-3) || (on(-1) || on(-2)) && dash
+        });
+        lanes.sort_by_key(|lane| lane.place);
+        let places: Vec<_> = lanes.iter().map(|lane| lane.place).collect();
+        assert_eq!(places, [-2, -1, 0]);
+        assert!(lanes.iter().all(|lane| (lane.width - 3.75).abs() < 0.1 && lane.length > 150.0));
+    }
+
+    #[test]
+    fn a_hidden_lane_goes_on() {
+        // A lorry covers its left line for 60 m.
+        let (_, lanes) = drive(|along, aside| {
+            (aside - 1.8).abs() < 0.08 || (aside + 1.8).abs() < 0.08 && !(80.0..140.0).contains(&along)
+        });
+        assert_eq!(lanes.len(), 1);
+        assert!(lanes[0].length > 190.0 && (lanes[0].hidden - 60.0).abs() < 10.0, "{}", lanes[0].hidden);
+    }
+
+    #[test]
     fn paint_without_direction_is_no_line() {
         // Blotches at random.
         let mut rng = fastrand::Rng::with_seed(1);
         let blots: Vec<_> = (0..60).map(|_| (rng.f64() * 220.0, rng.f64() * 12.0 - 6.0)).collect();
-        let lines = drive(|along, aside| blots.iter().any(|b| (b.0 - along).abs() < 0.4 && (b.1 - aside).abs() < 0.1));
+        let (lines, _) =
+            drive(|along, aside| blots.iter().any(|b| (b.0 - along).abs() < 0.4 && (b.1 - aside).abs() < 0.1));
         assert!(lines.is_empty(), "{}", lines.len());
     }
 }

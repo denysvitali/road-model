@@ -12,8 +12,10 @@ use crate::track::{LocalFrame, Pose};
 /// each other.
 const BEARING_STD: f64 = 0.0055;
 const POSITION_STD: f64 = 0.27;
+/// How much the road goes up or down on the way to an object, and the car leans, radians.
+const PITCH_STD: f64 = 0.008;
 /// Objects located worse than this are dropped, metres.
-const MAX_STD: f64 = 5.0;
+const MAX_STD: f64 = 10.0;
 /// How far ahead to look for an object, metres.
 const RANGE: (f64, f64) = (3.0, 200.0);
 
@@ -22,6 +24,8 @@ const RANGE: (f64, f64) = (3.0, 200.0);
 pub enum Source {
     Person,
     Finder,
+    /// The finder, and then the judge.
+    Judge,
 }
 
 impl Source {
@@ -31,6 +35,7 @@ impl Source {
             Self::Person => (2.0 / height).hypot(0.04),
             // Measured on the labelled signs, the same for small and large ones.
             Self::Finder => 0.17,
+            Self::Judge => (1.5 / height).hypot(0.08),
         }
     }
 }
@@ -47,6 +52,8 @@ pub struct Located {
     pub std: f64,
     /// How badly the views disagree: about 1 is normal, above 2 is likely a wrong box.
     pub misfit: f64,
+    /// The same for its height above the road.
+    pub sway: f64,
     /// Of the middle of the object above the road, metres.
     pub height: f64,
     /// Width and height of the object itself, metres.
@@ -141,12 +148,25 @@ pub fn fit(views: &[(&Pose, PixelBox)], source: Source, height: Option<Height>) 
     }
     let [_, top, width, height] = nearest_box;
     let forward = last.forward(point);
+    // Its height by each view, and how far off that may be.
+    let heights: Vec<_> = views
+        .iter()
+        .zip(&seen)
+        .map(|((_, [_, top, _, height]), view)| {
+            let forward = view.forward(point);
+            (camera::height(top + height / 2.0, forward), (PITCH_STD * forward).hypot(0.1))
+        })
+        .collect();
+    let weights = heights.iter().map(|(_, std)| std.powi(-2)).sum::<f64>();
+    let mean = heights.iter().map(|(height, std)| height / (std * std)).sum::<f64>() / weights;
+    let off = heights.iter().map(|(height, std)| ((height - mean) / std).powi(2)).sum::<f64>();
     let (latitude, longitude) = frame.to_global(point);
     Some(Located {
         latitude,
         longitude,
         std,
         misfit: (cost(x) / (count as f64 - 3.0).max(1.0)).sqrt(),
+        sway: (off / (seen.len() as f64 - 1.0).max(1.0)).sqrt(),
         height: camera::height(top + height / 2.0, forward),
         size: [camera::length(*width, forward), camera::length(*height, forward)],
     })

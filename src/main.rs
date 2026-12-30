@@ -227,7 +227,7 @@ fn main() -> Result<()> {
                         id: id.clone(),
                         class,
                         time,
-                        at,
+                        at: Some(at),
                         score: None,
                         views: views.iter().map(|v| (v.ms, v.pixels)).collect(),
                     }),
@@ -288,13 +288,12 @@ fn main() -> Result<()> {
                 std::fs::write(path, serde_json::to_string(&seen)?)?;
             }
             let poses = video::read_track(&video)?;
-            let frames = seen.frames(&poses);
-            let mut candidates = detect::candidates(follow::follow(&frames), &frames);
-            if let Some(judge) = judge {
-                detect::judge(&video, &Judge::load(&judge, &Device::flex())?, &mut candidates)?;
-            }
-            let mut found = detect::place(&candidates, &frames);
-            found.retain(|sign| sign.score >= score);
+            let frames = match judge {
+                Some(judge) => seen.judged(&video, &Judge::load(&judge, &Device::flex())?, &poses)?,
+                None => seen.frames(&poses),
+            };
+            let mut found = detect::place(&follow::follow(&frames), &frames);
+            found.retain(|sign| sign.is_sure(score));
             let signs: Vec<_> = found
                 .iter()
                 .enumerate()
@@ -308,14 +307,15 @@ fn main() -> Result<()> {
                 })
                 .collect();
             write(&output, &geojson::signs(&signs))?;
-            println!("{} signs in {} frames", signs.len(), frames.len());
+            let placed = signs.iter().filter(|sign| sign.at.is_some()).count();
+            println!("{} signs in {} frames, {placed} with a place on the map", signs.len(), frames.len());
         }
         Command::Markings { video, model, output, from, to } => {
             let reader = Reader::load(&model, &Device::flex())?;
             let poses = video::read_track(&video)?;
-            let found = atlas::markings(&video, &reader, &poses, |time| (from..to).contains(&time))?;
-            write(&output, &geojson::markings(&found))?;
-            println!("{} markings", found.len());
+            let (found, lanes) = atlas::markings(&video, &reader, &poses, |time| (from..to).contains(&time))?;
+            write(&output, &geojson::markings(&found, &lanes))?;
+            println!("{} markings and {} lanes", found.len(), lanes.len());
         }
         Command::Roads { video, output, extracts } => {
             let roads = Roads::extract(&extracts, &video::read_track(&video)?)?;

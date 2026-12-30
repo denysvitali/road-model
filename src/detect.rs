@@ -7,49 +7,34 @@ use std::sync::mpsc::sync_channel;
 
 use anyhow::{Context, Result, anyhow};
 use burn::tensor::Device;
+use image::RgbImage;
 use serde::{Deserialize, Serialize};
 
-use crate::follow::{Followed, Frame};
+use crate::follow::{Followed, Frame, Seen};
 use crate::judge::{Crop, Judge, Verdict, verdict};
 use crate::kinds::{self, Kind};
 use crate::locate::{Located, PixelBox};
-use crate::model::Finder;
+use crate::model::{Finder, overlap};
 use crate::track::Pose;
 use crate::video;
 
 /// Boxes with a lower score are not even considered.
 const FAINTEST: f32 = 0.15;
+/// Nor are those that the judge gives less than this.
+const DOUBTFUL: f32 = 0.1;
+/// Least score of a sign that can't be placed.
+const CLEAR: f32 = 0.9;
+/// Shared area over joint area from which two boxes show one sign.
+const SAME: f64 = 0.4;
 
 /// Boxes of each frame, best first, by its milliseconds.
 #[derive(Serialize, Deserialize)]
 pub struct Boxes(pub BTreeMap<u64, Vec<(PixelBox, f32)>>);
 
 impl Boxes {
-    /// Looks at every frame that `wanted` accepts, one frame per thread.
+    /// Looks at every frame that `wanted` accepts.
     pub fn find(path: &Path, model: &Finder, wanted: impl FnMut(f64) -> bool) -> Result<Self> {
-        let threads = std::thread::available_parallelism()?.get();
-        let found = Mutex::new(BTreeMap::new());
-        let (sender, frames) = sync_channel(threads);
-        let frames = Mutex::new(frames);
-        std::thread::scope(|scope| {
-            for _ in 0..threads {
-                scope.spawn(|| {
-                    let device = Device::flex();
-                    loop {
-                        let next = frames.lock().expect("no thread panicked").recv();
-                        let Ok((time, image)) = next else { return };
-                        let boxes = model.find(&image, FAINTEST, &device);
-                        found.lock().expect("no thread panicked").insert(video::millis(time), boxes);
-                    }
-                });
-            }
-            let result = video::read_frames(path, wanted, |time, image| {
-                sender.send((time, image)).map_err(|_| anyhow!("the finder stopped"))
-            });
-            drop(sender);
-            result
-        })?;
-        Ok(Self(found.into_inner().expect("no thread panicked")))
+        each_frame(path, wanted, |_, image| model.find(image, FAINTEST, &Device::flex())).map(Self)
     }
 
     pub fn read(path: &Path) -> Result<Self> {
@@ -57,82 +42,108 @@ impl Boxes {
         serde_json::from_str(&text).with_context(|| format!("in {}", path.display()))
     }
 
+    /// What the finder alone makes of them.
     pub fn frames<'a>(&self, poses: &'a [Pose]) -> Vec<Frame<'a>> {
-        poses.iter().filter_map(|pose| Some(Frame::new(pose, self.0.get(&video::millis(pose.time))?))).collect()
+        let seen = |(pixels, score): &(PixelBox, f32)| Seen { pixels: *pixels, score: *score, opinion: None };
+        let frame = |pose: &'a Pose| {
+            let boxes = self.0.get(&video::millis(pose.time))?;
+            Some(Frame::new(pose, boxes.iter().map(seen).collect()))
+        };
+        poses.iter().filter_map(frame).collect()
     }
-}
 
-/// Something the finder saw, perhaps in several frames.
-pub struct Candidate {
-    sign: Followed,
-    /// How likely it is a sign.
-    score: f32,
-    kind: Option<Kind>,
-    /// Milliseconds and box in each frame that shows it.
-    views: Vec<(u64, PixelBox)>,
-}
-
-/// With the finder's best score for now.
-pub fn candidates(followed: Vec<Followed>, frames: &[Frame]) -> Vec<Candidate> {
-    let candidate = |sign: Followed| {
-        let boxes = sign.0.iter().map(|&(frame, i)| (frames[frame].pose.time, frames[frame].boxes[i]));
-        let score = boxes.clone().map(|(_, (_, score))| score).fold(0.0, f32::max);
-        let views = boxes.map(|(time, (pixels, _))| (video::millis(time), pixels)).collect();
-        Candidate { sign, score, kind: None, views }
-    };
-    followed.into_iter().map(candidate).collect()
-}
-
-/// Has the judge look at each view of each candidate, and its verdict replace the finder's score.
-pub fn judge(path: &Path, judge: &Judge, candidates: &mut [Candidate]) -> Result<()> {
-    let device = Device::flex();
-    let mut boxes: BTreeMap<u64, Vec<(usize, PixelBox)>> = BTreeMap::new();
-    for (i, candidate) in candidates.iter().enumerate() {
-        for (ms, pixels) in &candidate.views {
-            boxes.entry(*ms).or_default().push((i, *pixels));
-        }
-    }
-    let mut opinions: Vec<Vec<_>> = candidates.iter().map(|_| Vec::new()).collect();
-    video::read_frames(
-        path,
-        |time| boxes.contains_key(&video::millis(time)),
-        |time, image| {
-            let here = &boxes[&video::millis(time)];
-            let crops: Vec<_> = here.iter().map(|(_, pixels)| Crop::new(&image, pixels)).collect();
-            for ((candidate, _), opinion) in here.iter().zip(judge.look(&crops, &device)) {
-                opinions[*candidate].push(opinion);
+    /// The same after the judge has looked at each: only what may be a sign, and where exactly it is.
+    pub fn judged<'a>(&self, path: &Path, judge: &Judge, poses: &'a [Pose]) -> Result<Vec<Frame<'a>>> {
+        let wanted = |time: f64| self.0.contains_key(&video::millis(time));
+        let mut opinions = each_frame(path, wanted, |ms, image| {
+            let crops: Vec<_> = self.0[&ms].iter().map(|(pixels, _)| Crop::new(image, pixels)).collect();
+            judge.look(&crops, &Device::flex())
+        })?;
+        let mut frame = |pose: &'a Pose| {
+            let mut opinions = opinions.remove(&video::millis(pose.time))?;
+            opinions.sort_by(|a, b| b.score().total_cmp(&a.score()));
+            let mut boxes: Vec<Seen> = Vec::new();
+            for opinion in opinions.into_iter().filter(|opinion| opinion.score() >= DOUBTFUL) {
+                // Two finds may turn out to be the same sign.
+                if boxes.iter().all(|other| overlap(&other.pixels, &opinion.pixels) < SAME) {
+                    boxes.push(Seen { pixels: opinion.pixels, score: opinion.score(), opinion: Some(opinion) });
+                }
             }
-            Ok(())
-        },
-    )?;
-    for (candidate, opinions) in candidates.iter_mut().zip(opinions) {
-        let Verdict { sign, kind } = verdict(&opinions);
-        (candidate.score, candidate.kind) = (sign, kind);
+            Some(Frame::new(pose, boxes))
+        };
+        Ok(poses.iter().filter_map(&mut frame).collect())
     }
-    Ok(())
 }
 
-/// A sign on the map with how sure we are of it.
+/// Does some work on each frame that `wanted` accepts, one frame per thread. By milliseconds.
+fn each_frame<T: Send>(
+    path: &Path,
+    wanted: impl FnMut(f64) -> bool,
+    work: impl Fn(u64, &RgbImage) -> T + Sync,
+) -> Result<BTreeMap<u64, T>> {
+    let threads = std::thread::available_parallelism()?.get();
+    let done = Mutex::new(BTreeMap::new());
+    let (sender, frames) = sync_channel::<(f64, RgbImage)>(threads);
+    let frames = Mutex::new(frames);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let next = frames.lock().expect("no thread panicked").recv();
+                    let Ok((time, image)) = next else { return };
+                    let ms = video::millis(time);
+                    let result = work(ms, &image);
+                    done.lock().expect("no thread panicked").insert(ms, result);
+                }
+            });
+        }
+        let result = video::read_frames(path, wanted, |time, image| {
+            sender.send((time, image)).map_err(|_| anyhow!("nobody works on the frames"))
+        });
+        drop(sender);
+        result
+    })?;
+    Ok(done.into_inner().expect("no thread panicked"))
+}
+
+/// A sign with how sure we are of it.
 pub struct Sign {
     pub time: f64,
-    pub at: Located,
+    /// `None` if it wasn't seen well enough to tell.
+    pub at: Option<Located>,
     pub score: f32,
     pub kind: Option<Kind>,
+    /// Milliseconds and box in each frame that shows it.
     pub views: Vec<(u64, PixelBox)>,
 }
 
-/// Those that can be put on the map. What a sign says tells its size, and that its distance.
-pub fn place(candidates: &[Candidate], frames: &[Frame]) -> Vec<Sign> {
-    let place = |Candidate { sign, score, kind, views }: &Candidate| {
+impl Sign {
+    /// Whether to believe it. Without a place, the car's motion doesn't confirm that it is a sign,
+    /// so one has to see clearly what it says.
+    pub fn is_sure(&self, score: f32) -> bool {
+        self.score >= score && (self.at.is_some() || (self.kind.is_some() && self.score >= CLEAR))
+    }
+}
+
+/// Where they are on the map. What a sign says tells its size, and that its distance.
+pub fn place(followed: &[Followed], frames: &[Frame]) -> Vec<Sign> {
+    let place = |sign: &Followed| {
+        let seen = || sign.0.iter().map(|&(frame, i)| (&frames[frame], &frames[frame].boxes[i]));
+        let opinions: Vec<_> = seen().filter_map(|(_, seen)| seen.opinion.as_ref()).collect();
+        let Verdict { sign: score, kind } = if opinions.is_empty() {
+            Verdict { sign: seen().map(|(_, seen)| seen.score).fold(0.0, f32::max), kind: None }
+        } else {
+            verdict(&opinions)
+        };
         Some(Sign {
-            time: frames[sign.0.last()?.0].pose.time,
-            at: sign.locate(frames, kind.and_then(kinds::height))?,
-            score: *score,
-            kind: *kind,
-            views: views.clone(),
+            time: seen().next_back()?.0.pose.time,
+            at: sign.locate(frames, kinds::height(kind)),
+            score,
+            kind,
+            views: seen().map(|(frame, seen)| (video::millis(frame.pose.time), seen.pixels)).collect(),
         })
     };
-    let mut signs: Vec<_> = candidates.iter().filter_map(place).collect();
+    let mut signs: Vec<_> = followed.iter().filter_map(place).collect();
     signs.sort_by(|a, b| a.time.total_cmp(&b.time));
     signs
 }

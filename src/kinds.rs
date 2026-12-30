@@ -77,30 +77,36 @@ pub fn find(name: &str) -> Option<Kind> {
     KINDS.iter().position(|kind| *kind == name)
 }
 
-/// Usual height in metres and the noise of its logarithm, for signs that come in standard sizes.
-/// Most are 60 or 90 cm wide.
-pub fn height(kind: Kind) -> Option<(f64, f64)> {
-    match KINDS[kind] {
-        name if name.starts_with("warning:") => Some((0.80, 0.22)),
-        name if name.starts_with("maxspeed:") || ROUND.contains(&name) => Some((0.75, 0.22)),
-        "crossing" | "stop" => Some((0.75, 0.22)),
-        _ => None,
+/// Usual height in metres and the noise of its logarithm. Most signs are 60 or 90 cm wide.
+pub fn height(kind: Option<Kind>) -> (f64, f64) {
+    match kind.map_or("", |kind| KINDS[kind]) {
+        name if name.starts_with("warning:") => (0.80, 0.22),
+        name if name.starts_with("maxspeed:") || ROUND.contains(&name) => (0.75, 0.22),
+        "crossing" | "stop" | "yield" => (0.75, 0.22),
+        "curve_marker" | "sos" | "bridge_number" | "priority_road" => (0.70, 0.35),
+        // Anything from an arrow at a junction to a board over a motorway.
+        "direction" => (1.6, 0.6),
+        _ => (0.9, 0.5),
     }
 }
 
-const ROUND: [&str; 14] = [
+const ROUND: [&str; 18] = [
     "ahead_only",
     "foot_and_cycleway",
     "footway",
     "keep_left",
     "keep_right",
     "left_only",
+    "no_entry",
     "no_overtaking",
     "no_overtaking:hgv",
     "no_parking",
     "no_stopping",
+    "no_vehicles",
+    "no_vehicles:hgv",
     "pass_either_side",
     "right_only",
+    "roundabout",
     "turn_left",
     "turn_right",
 ];

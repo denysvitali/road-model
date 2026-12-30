@@ -1,6 +1,6 @@
 # Training
 
-A [network of our own](../src/model.rs) marks the middle of each sign and its size. It may be generous: [follow.rs](../src/follow.rs) keeps what stands still while the car moves, and the [judge](../src/judge.rs), a second small network, looks closely at every view of what is left and says what it is, or leaves that open. Its [kinds](../src/kinds.rs) often tell the size of a sign, and that helps to [place](../src/locate.rs) it.
+A [network of our own](../src/model.rs) marks the middle of each sign and its size. It may be generous: the [judge](../src/judge.rs), a second small network, looks closely at each find, says what it is or leaves that open, and corrects the box. Then [follow.rs](../src/follow.rs) joins what shows one thing standing still while the car moves. The [kind](../src/kinds.rs) often tells the size of a sign, and that helps to [place](../src/locate.rs) it. A sign that can't be placed, often seen in one frame only, is still in the output with an empty geometry, if it is clear what it says.
 
 Everything about a drive is in one folder, for example `data/drive1`:
 
@@ -52,7 +52,23 @@ With the judge, on both drives. The second one's test stretch is a village that 
 
 Of these 32, 22 are of the right kind. With the fourth model it is 33 located, 24 right, 11 false. A score of at least 0.9 leaves 29 located and 5 false. A few signs more or less are within chance: the test sets are small.
 
+Since then the judge sees every find, 875 labels were corrected or added, and signs without a place are kept. All 96 labelled signs of both drives, 64 of them with a place:
+
+| | Seen | Of the right kind | Located | False |
+| --- | --- | --- | --- | --- |
+| Before | 53 | 27 | 37 | 22 |
+| New judge, 50 min | 66 | 53 | 47 | 29 |
+| + finder after 75 min on the corrected labels | 68 | 53 | 46 | 39 |
+| + judge after 50 min on them | 65 | 54 | 49 | 29 |
+| + clear signs without a place | 71 | 58 | 49 | 41 |
+
+Take these with a pinch of salt. The mistakes on the test stretches were looked at to find what goes wrong, and the last rule was chosen on them. Only a new drive can tell. On the other hand, many of the false ones are real signs that the test labels lack.
+
+Of the 96, the finder has 90 at some score. The rest gets lost later, mostly because a sign is clear in just one frame.
+
 What went wrong on the way:
+
+- Signs that nobody labelled teach the networks to overlook them. Let a new judge search the training stretches for these, and review what it finds.
 
 - The finder's boxes are 17 % off in height. Geometry that expects the care of a person rejects real signs.
 - Blurred views from afar must not count as much as clear ones.

@@ -1,6 +1,7 @@
 //! Follows signs from frame to frame. Boxes belong together if one thing standing still can
 //! explain them all, given how the car moved.
 
+use crate::judge::Opinion;
 use crate::locate::{Height, Located, PixelBox, Source, fit, locate};
 use crate::model::shared;
 use crate::track::Pose;
@@ -14,6 +15,11 @@ const DOUBT: f64 = 1.5;
 const PART: f64 = 0.7;
 /// Views that disagree more than this are of different things.
 const MAX_MISFIT: f64 = 1.6;
+/// The same for its height above the road, which hills and bumps disturb. And how much it counts.
+const MAX_SWAY: f64 = 2.5;
+const SWAY: f64 = 0.5;
+/// Two clear views that say different things are of different signs.
+const MAX_AGAINST: f32 = 0.7;
 /// How far the car may go without seeing a sign again, metres and frames.
 const MAX_GAP: (f64, usize) = (70.0, 3);
 /// Smallest and largest side of a sign, metres.
@@ -24,16 +30,26 @@ const HEIGHTS: (f64, f64) = (-1.5, 12.0);
 
 pub struct Frame<'a> {
     pub pose: &'a Pose,
-    pub boxes: Vec<(PixelBox, f32)>,
+    pub boxes: Vec<Seen>,
+}
+
+/// Something in a frame that may be a sign.
+#[derive(Clone)]
+pub struct Seen {
+    pub pixels: PixelBox,
+    pub score: f32,
+    /// Of the judge, if there is one.
+    pub opinion: Option<Opinion>,
 }
 
 impl<'a> Frame<'a> {
     /// Without boxes that are parts of others. They come best first.
-    pub fn new(pose: &'a Pose, all: &[(PixelBox, f32)]) -> Self {
-        let mut boxes: Vec<(PixelBox, f32)> = Vec::new();
-        for (b, score) in all {
-            if boxes.iter().all(|(surer, _)| shared(surer, b) < PART * b[2] * b[3]) {
-                boxes.push((*b, *score));
+    pub fn new(pose: &'a Pose, all: Vec<Seen>) -> Self {
+        let mut boxes: Vec<Seen> = Vec::new();
+        for seen in all {
+            let b = seen.pixels;
+            if boxes.iter().all(|surer| shared(&surer.pixels, &b) < PART * b[2] * b[3]) {
+                boxes.push(seen);
             }
         }
         Self { pose, boxes }
@@ -46,12 +62,17 @@ pub struct Followed(pub Vec<(usize, usize)>);
 
 impl Followed {
     fn views<'a>(&self, frames: &[Frame<'a>]) -> Vec<(&'a Pose, PixelBox)> {
-        self.0.iter().map(|&(frame, i)| (frames[frame].pose, frames[frame].boxes[i].0)).collect()
+        self.0.iter().map(|&(frame, i)| (frames[frame].pose, frames[frame].boxes[i].pixels)).collect()
+    }
+
+    fn source(&self, frames: &[Frame]) -> Source {
+        let judged = |&(frame, i): &(usize, usize)| frames[frame].boxes[i].opinion.is_some();
+        if self.0.iter().all(judged) { Source::Judge } else { Source::Finder }
     }
 
     /// `height` as in [`locate`].
-    pub fn locate(&self, frames: &[Frame], height: Option<Height>) -> Option<Located> {
-        locate(&self.views(frames), Source::Finder, height).filter(plausible)
+    pub fn locate(&self, frames: &[Frame], height: Height) -> Option<Located> {
+        locate(&self.views(frames), self.source(frames), Some(height)).filter(plausible)
     }
 
     /// How badly one more box fits. `None` if it can't be the same sign.
@@ -59,11 +80,16 @@ impl Followed {
         let mut views = self.views(frames);
         let (_, [_, _, w0, h0]) = *views.last()?;
         let (frame, i) = next;
-        let pixels = frames[frame].boxes[i].0;
+        let pixels = frames[frame].boxes[i].pixels;
         let stretch = ((pixels[2] / pixels[3]) / (w0 / h0)).ln().abs();
         views.push((frames[frame].pose, pixels));
-        let found = fit(&views, Source::Finder, None).filter(plausible)?;
-        (found.misfit <= MAX_MISFIT && stretch < 0.5).then_some(found.misfit + stretch)
+        let found = fit(&views, self.source(frames), None).filter(plausible)?;
+        // It says the same as in the views before, and stays where it is above the road.
+        let next = frames[frame].boxes[i].opinion.as_ref();
+        let before = self.0.iter().filter_map(|&(frame, i)| frames[frame].boxes[i].opinion.as_ref());
+        let against = next.map_or(0.0, |next| before.map(|b| b.against(next)).fold(0.0, f32::max));
+        let fits = found.misfit <= MAX_MISFIT && found.sway <= MAX_SWAY && stretch < 0.5 && against <= MAX_AGAINST;
+        fits.then_some(found.misfit + SWAY * found.sway + stretch + f64::from(against))
     }
 }
 
@@ -89,10 +115,10 @@ pub fn follow(frames: &[Frame]) -> Vec<Followed> {
 
         let mut pairs = Vec::new();
         for (sign, followed) in open.iter().enumerate() {
-            for (i, (_, score)) in frame.boxes.iter().enumerate() {
+            for (i, seen) in frame.boxes.iter().enumerate() {
                 if let Some(cost) = followed.cost(frames, (at, i)) {
                     // Of two that fit, the surer box and the sign with more behind it.
-                    let doubt = 1.0 - f64::from(*score);
+                    let doubt = 1.0 - f64::from(seen.score);
                     pairs.push((cost + DOUBT * doubt - 0.1 * followed.0.len() as f64, sign, i));
                 }
             }
@@ -106,7 +132,7 @@ pub fn follow(frames: &[Frame]) -> Vec<Followed> {
                 open[sign].0.push((at, i));
             }
         }
-        let new = (0..used.len()).filter(|&i| !used[i] && frame.boxes[i].1 >= START);
+        let new = (0..used.len()).filter(|&i| !used[i] && frame.boxes[i].score >= START);
         open.extend(new.map(|i| Followed(vec![(at, i)])));
     }
     done.extend(open);
@@ -152,7 +178,8 @@ mod tests {
                 let [x, y, w, h] = boxes[0].0;
                 boxes.push(([x + 0.15 * w, y - 0.1 * h, w, h], 0.2));
                 boxes.push(([x + 0.2 * w, y + 0.2 * h, 0.5 * w, 0.5 * h], 0.3));
-                Frame::new(pose, &boxes)
+                let seen = |(pixels, score)| Seen { pixels, score, opinion: None };
+                Frame::new(pose, boxes.into_iter().map(seen).collect())
             })
             .collect();
         let found = follow(&frames);
@@ -161,7 +188,7 @@ mod tests {
         }
         let long = found.iter().filter(|s| s.0.len() > 1).count();
         assert_eq!(long, 2, "{found:?}");
-        let place = found[0].locate(&frames, None).unwrap();
+        let place = found[0].locate(&frames, (0.7, 0.2)).unwrap();
         assert!((ground.to_local(place.latitude, place.longitude)[0] - 80.0).abs() < 0.1);
     }
 }

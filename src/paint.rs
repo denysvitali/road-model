@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::ground::{COLUMNS, ROWS, View};
 use crate::model::{Block, double, normal};
-use crate::roadwork::{Crew, Scene};
+use crate::roadwork::{Crew, HIGH, Scene, WIDE};
 use crate::train::{Learner, optimise};
 
 /// What can be at a place on the road.
@@ -143,11 +143,11 @@ pub struct Batch {
 
 impl Batch {
     fn new(scenes: &[Scene]) -> Self {
-        const CELLS: usize = ROWS / COARSE * (COLUMNS / COARSE);
+        const CELLS: usize = HIGH / COARSE * (WIDE / COARSE);
         let kinds = Paint::ALL.len();
         let mut batch = Self {
             size: scenes.len(),
-            pixels: Vec::with_capacity(scenes.len() * 3 * ROWS * COLUMNS),
+            pixels: Vec::with_capacity(scenes.len() * 3 * HIGH * WIDE),
             truth: vec![0.0; scenes.len() * kinds * CELLS],
             total: 0.0,
         };
@@ -156,8 +156,8 @@ impl Batch {
                 batch.pixels.extend(scene.pixels.iter().map(|p| normal(p[channel])));
             }
             for cell in 0..CELLS {
-                let (row, column) = (cell / (COLUMNS / COARSE) * COARSE, cell % (COLUMNS / COARSE) * COARSE);
-                let here = [0, 1, COLUMNS, COLUMNS + 1].map(|d| scene.paint[row * COLUMNS + column + d]);
+                let (row, column) = (cell / (WIDE / COARSE) * COARSE, cell % (WIDE / COARSE) * COARSE);
+                let here = [0, 1, WIDE, WIDE + 1].map(|d| scene.paint[row * WIDE + column + d]);
                 if here.contains(&None) {
                     continue;
                 }
@@ -181,8 +181,8 @@ impl Learner for Reader {
     const BATCH: usize = 16;
 
     fn loss(&self, batch: Batch, device: &Device) -> Tensor<1> {
-        let input = TensorData::new(batch.pixels, [batch.size, 3, ROWS, COLUMNS]);
-        let truth = TensorData::new(batch.truth, [batch.size, Paint::ALL.len(), ROWS / COARSE, COLUMNS / COARSE]);
+        let input = TensorData::new(batch.pixels, [batch.size, 3, HIGH, WIDE]);
+        let truth = TensorData::new(batch.truth, [batch.size, Paint::ALL.len(), HIGH / COARSE, WIDE / COARSE]);
         let output = log_softmax(self.forward(Tensor::from_data(input, device)), 1);
         (output * Tensor::from_data(truth, device)).sum() / -batch.total.max(1.0)
     }

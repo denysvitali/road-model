@@ -4,9 +4,10 @@ use std::path::Path;
 
 use anyhow::{Result, ensure};
 use burn::tensor::Device;
+use image::RgbImage;
 
-use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, View};
-use crate::lanes::{Lanes, Pattern};
+use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, Tilt, View};
+use crate::lanes::{Lane, Lanes, Pattern};
 use crate::paint::{COARSE, Paint, Reader};
 use crate::track::{LocalFrame, Pose};
 use crate::video;
@@ -133,7 +134,7 @@ impl Sheet {
         [0, 1].map(|k| self.corner[k] + (at[k] as f64 + 0.5) * CELL)
     }
 
-    fn add(&mut self, view: &View, paint: &[Paint], camera: Point, heading: f64, time: f64) {
+    fn add(&mut self, view: &View, paint: &[Paint], tilt: Tilt, (camera, heading): (Point, f64), time: f64) {
         let columns = COLUMNS / COARSE;
         let road = road_blue(view, paint);
 
@@ -147,7 +148,7 @@ impl Sheet {
                 let cell = y * self.size[0] + x;
                 let [east, north] = self.centre(cell);
                 let (dx, dy) = (east - camera[0], north - camera[1]);
-                let (right, forward) = (dx * cos - dy * sin, dx * sin + dy * cos);
+                let [right, forward] = tilt.shown([dx * cos - dy * sin, dx * sin + dy * cos]);
                 let row = ROWS as f64 - (forward - NEAR) / ROW;
                 let column = right / COLUMN + COLUMNS as f64 / 2.0;
                 if row < 0.0 || column < 0.0 || row >= ROWS as f64 || column >= COLUMNS as f64 {
@@ -406,8 +407,13 @@ fn are_parallel(directions: &[f64]) -> bool {
     off.get(off.len() * 3 / 4).is_some_and(|off| *off <= PARALLEL)
 }
 
-/// All markings along a drive. `wanted` tells by the time in seconds which frames to use.
-pub fn markings(path: &Path, reader: &Reader, poses: &[Pose], wanted: impl Fn(f64) -> bool) -> Result<Vec<Marking>> {
+/// All markings and lanes along a drive. `wanted` tells by the time in seconds which frames to use.
+pub fn markings(
+    path: &Path,
+    reader: &Reader,
+    poses: &[Pose],
+    wanted: impl Fn(f64) -> bool,
+) -> Result<(Vec<Marking>, Vec<Lane>)> {
     let first = poses.iter().find(|p| wanted(p.time));
     ensure!(first.is_some(), "no frames there");
     let ground = first.map(|p| LocalFrame::new(p.latitude, p.longitude)).expect("just checked");
@@ -437,7 +443,7 @@ pub fn markings(path: &Path, reader: &Reader, poses: &[Pose], wanted: impl Fn(f6
     let mut section = sheets.next().unwrap_or_default();
     let mut sheet = Sheet::new(&section.iter().map(|p| place(p)).collect::<Vec<_>>());
     let by_time = |poses: &[&Pose], ms: u64| poses.iter().find(|p| video::millis(p.time) == ms).copied().copied();
-    video::read_frames(path, &wanted, |time, image| {
+    let mut add = |time: f64, view: View, paint: Vec<Paint>| {
         let ms = video::millis(time);
         while section.last().is_some_and(|last| video::millis(last.time) < ms) {
             found.extend(shapes(&sheet, ground));
@@ -447,16 +453,37 @@ pub fn markings(path: &Path, reader: &Reader, poses: &[Pose], wanted: impl Fn(f6
             }
         }
         if let Some(pose) = by_time(&section, ms) {
+            let heading = pose.heading_deg.to_radians();
+            let tilt = lanes.add(&view, &paint, place(&pose), heading, ms);
+            sheet.add(&view, &paint, tilt, (place(&pose), heading), time);
+        }
+    };
+    // The network runs on one thread, so read as many frames at once as there are.
+    let threads = std::thread::available_parallelism()?.get();
+    let mut read = |images: Vec<(f64, RgbImage)>| {
+        let look = |(time, image): (f64, RgbImage)| {
             let view = View::new(&image);
             let paint = reader.read(&view, &device);
-            let heading = pose.heading_deg.to_radians();
-            sheet.add(&view, &paint, place(&pose), heading, time);
-            lanes.add(&view, &paint, place(&pose), heading, ms);
+            (time, view, paint)
+        };
+        let done: Vec<_> = std::thread::scope(|scope| {
+            let running: Vec<_> = images.into_iter().map(|image| scope.spawn(|| look(image))).collect();
+            running.into_iter().map(|thread| thread.join().expect("reading the road")).collect()
+        });
+        done.into_iter().for_each(|(time, view, paint)| add(time, view, paint));
+    };
+    let mut waiting = Vec::new();
+    video::read_frames(path, &wanted, |time, image| {
+        waiting.push((time, image));
+        if waiting.len() == threads {
+            read(std::mem::take(&mut waiting));
         }
         Ok(())
     })?;
+    read(waiting);
     found.extend(shapes(&sheet, ground));
-    found.extend(lanes.lines().into_iter().map(|line| Marking {
+    let (lines, lanes) = lanes.find();
+    found.extend(lines.into_iter().map(|line| Marking {
         layer: Layer::Marking,
         kind: Paint::Line,
         points: line.points,
@@ -469,7 +496,7 @@ pub fn markings(path: &Path, reader: &Reader, poses: &[Pose], wanted: impl Fn(f6
         patches: 1,
         time: line.time,
     }));
-    Ok(found)
+    Ok((found, lanes))
 }
 
 fn shapes(sheet: &Sheet, ground: LocalFrame) -> Vec<Marking> {
@@ -569,7 +596,7 @@ mod tests {
             let mut sheet = Sheet::new(&places);
             for (i, camera) in places.into_iter().enumerate() {
                 let (view, paint) = look(|right, forward| painted(right, forward + i as f64 * 16.0));
-                sheet.add(&view, &paint, camera, heading, 1.0);
+                sheet.add(&view, &paint, Tilt::default(), (camera, heading), 1.0);
             }
             shapes(&sheet, ground)
         };

@@ -13,6 +13,8 @@ use crate::video;
 
 /// Paint this far off still counts, metres. Lines of double lines are as close as that.
 const TOLERANCE: f64 = 0.15;
+/// How far to the side and ahead the labels go, metres.
+const LABELLED: [f64; 4] = [-6.4, 0.0, 6.4, 27.6];
 /// Share of a zone that has to be painted: it holds stripes or letters with gaps between.
 const FILLED: f64 = 0.1;
 
@@ -66,7 +68,9 @@ fn compare(frame: &Labelled, view: &View, paint: &[Paint], counts: &mut [Count])
         .filter_map(|cell| {
             let (row, column) = (cell / columns * COARSE, cell % columns * COARSE);
             let p = place(row as f64 + 1.0, column as f64 + 1.0);
-            let known = view.seen[row * COLUMNS + column] && !frame.unsure.iter().any(|area| within(p, *area));
+            let known = view.seen[row * COLUMNS + column]
+                && within(p, LABELLED)
+                && !frame.unsure.iter().any(|area| within(p, *area));
             known.then_some((p, paint[cell]))
         })
         .collect();

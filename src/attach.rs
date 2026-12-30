@@ -17,7 +17,8 @@ pub fn attach(json: &mut Value, roads: &Roads, poses: &[Pose]) -> Result<usize> 
     let mut count = 0;
     for feature in features {
         let time = feature["properties"]["time_s"].as_f64().context("feature without time")?;
-        let at = middle(&feature["geometry"]).context("feature without a place")?;
+        // Not every sign was seen well enough to know its place.
+        let Some(at) = middle(&feature["geometry"]) else { continue };
         let next = poses.partition_point(|p| p.time < time).min(poses.len() - 1);
         // The car may have turned off by now: of the roads it took around then, the nearest.
         let nearby = route[next.saturating_sub(1)..(next + 4).min(route.len())].iter().flatten();
