@@ -1,5 +1,6 @@
 mod art;
 mod atlas;
+mod attach;
 mod camera;
 mod detect;
 mod evaluate;
@@ -12,9 +13,11 @@ mod labels;
 mod locate;
 mod model;
 mod mp4;
+mod osm;
 mod paint;
 mod paint_test;
 mod roadwork;
+mod route;
 mod score;
 mod synth;
 mod telemetry;
@@ -34,6 +37,7 @@ use crate::detect::Boxes;
 use crate::judge::Judge;
 use crate::labels::{Labels, Sign, View};
 use crate::locate::Source;
+use crate::osm::Roads;
 use crate::paint::Reader;
 use crate::paint_test::PaintLabels;
 use crate::roadwork::Crew;
@@ -137,6 +141,23 @@ enum Command {
         /// Stop before this second.
         #[arg(long, default_value_t = f64::INFINITY)]
         to: f64,
+    },
+    /// Cut the roads near a drive out of OpenStreetMap extracts.
+    Roads {
+        video: PathBuf,
+        output: PathBuf,
+        /// Files in the PBF format, for example of a region from Geofabrik.
+        #[arg(required = true)]
+        extracts: Vec<PathBuf>,
+    },
+    /// Say for each sign and marking of a drive which road it is on.
+    Attach {
+        video: PathBuf,
+        /// From `roads`.
+        roads: PathBuf,
+        /// GeoJSON from `detect` or `markings`.
+        input: PathBuf,
+        output: PathBuf,
     },
     /// Compare the road markings that a model sees with labelled ones.
     EvaluatePaint {
@@ -279,6 +300,19 @@ fn main() -> Result<()> {
             let found = atlas::markings(&video, &reader, &poses, |time| (from..to).contains(&time))?;
             write(&output, &geojson::markings(&found))?;
             println!("{} markings", found.len());
+        }
+        Command::Roads { video, output, extracts } => {
+            let roads = Roads::extract(&extracts, &video::read_track(&video)?)?;
+            std::fs::write(&output, serde_json::to_string(&roads)?)?;
+            println!("{} roads and {} signs, crossings and the like", roads.ways.len(), roads.points.len());
+        }
+        Command::Attach { video, roads, input, output } => {
+            let text = std::fs::read_to_string(&input).with_context(|| format!("read {}", input.display()))?;
+            let mut json: Value = serde_json::from_str(&text)?;
+            let poses = video::read_track(&video)?;
+            let count = attach::attach(&mut json, &Roads::load(&roads)?, &poses)?;
+            write(&output, &json)?;
+            println!("{count} on a road");
         }
         Command::EvaluatePaint { video, labels, model, draw } => {
             if let Some(folder) = &draw {

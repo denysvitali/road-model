@@ -18,7 +18,7 @@ mise exec -- cargo run --release -- markings drive.mp4 data/paint.model markings
 mise exec -- cargo run --release -- score data/drive1/labels.json data/drive1/truth.geojson found.geojson
 ```
 
-[Training](docs/training.md) · [Road markings](docs/markings.md) · [Labels](docs/labels.md) · [Camera](src/camera.rs)
+[Training](docs/training.md) · [Road markings](docs/markings.md) · [OSM roads](docs/osm.md) · [Labels](docs/labels.md) · [Camera](src/camera.rs)
 
 Videos must be fragmented MP4 with H.264 and [Tesla's telemetry](https://github.com/teslamotors/dashcam).
 
@@ -34,4 +34,6 @@ Videos must be fragmented MP4 with H.264 and [Tesla's telemetry](https://github.
 - [x] Tell signs apart
 - [x] Lines, zebra crossings and hatched areas
 - [ ] Stop and give-way lines, arrows
-- [ ] Match to OSM roads, export GeoJSON and import into fsdviz
+- [x] Match to OSM roads
+- [ ] Suggest what OSM lacks, for a person to check
+- [ ] Import into fsdviz
