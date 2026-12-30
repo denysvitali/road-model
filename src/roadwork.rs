@@ -4,10 +4,11 @@ use anyhow::{Result, ensure};
 use fastrand::Rng;
 use image::RgbImage;
 
-use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, View, upright};
+use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, View, place, upright};
 use burn::tensor::Device;
 
 use crate::paint::{COARSE, Paint, Reader};
+use crate::paint_labels::{Labelled, Shape, within};
 
 /// Metres to the right and ahead.
 type Point = [f64; 2];
@@ -33,40 +34,55 @@ impl Scene {
     }
 }
 
+/// Share of scenes on roads that a person reviewed, though they are few.
+const REVIEWED: f32 = 0.4;
+
 /// Paints roads.
 pub struct Crew {
     /// With the paint that is there already, as far as we know it.
     roads: Vec<(View, Vec<Option<Paint>>)>,
+    /// How many of them a person reviewed. They come first.
+    reviewed: usize,
     rng: Rng,
 }
 
 impl Crew {
-    /// With an earlier model, real paint counts as well: what it sees and is brighter than the road.
-    pub fn new(views: Vec<View>, reader: Option<&Reader>, seed: u64) -> Result<Self> {
+    /// With a teacher, real paint counts as well where nobody reviewed: what it sees and is brighter
+    /// than the road.
+    pub fn new(mut views: Vec<(View, Option<&Labelled>)>, teacher: Option<&Reader>, seed: u64) -> Result<Self> {
         ensure!(!views.is_empty(), "no roads to paint");
+        views.sort_by_key(|(_, labels)| labels.is_none());
+        let reviewed = views.iter().filter(|(_, labels)| labels.is_some()).count();
         let threads = std::thread::available_parallelism()?.get();
         let share = views.len().div_ceil(threads);
         let mut views = views.into_iter();
-        let shares: Vec<Vec<View>> = (0..threads).map(|_| views.by_ref().take(share).collect()).collect();
+        let shares: Vec<Vec<_>> = (0..threads).map(|_| views.by_ref().take(share).collect()).collect();
         let roads = std::thread::scope(|scope| {
             let running: Vec<_> = shares
                 .into_iter()
                 .map(|views| {
                     scope.spawn(move || {
                         let device = Device::flex();
-                        let known = |view: View| (known(&view, reader, &device), view);
-                        views.into_iter().map(known).map(|(paint, view)| (view, paint)).collect::<Vec<_>>()
+                        let known = |(view, labels): (View, Option<&Labelled>)| {
+                            let paint = match labels {
+                                Some(labels) => reviewed_paint(&view, labels),
+                                None => known(&view, teacher, &device),
+                            };
+                            (view, paint)
+                        };
+                        views.into_iter().map(known).collect::<Vec<_>>()
                     })
                 })
                 .collect();
             running.into_iter().flat_map(|thread| thread.join().expect("looking at roads")).collect()
         });
-        Ok(Self { roads, rng: Rng::with_seed(seed) })
+        Ok(Self { roads, reviewed, rng: Rng::with_seed(seed) })
     }
 
     pub fn scene(&mut self) -> Scene {
         let rng = &mut self.rng;
-        let (view, there) = &self.roads[rng.usize(..self.roads.len())];
+        let from = if rng.f32() < REVIEWED && self.reviewed > 0 { self.reviewed } else { self.roads.len() };
+        let (view, there) = &self.roads[rng.usize(..from)];
         // Half of the time nothing covers the real paint.
         let untouched = rng.bool() && there.iter().any(|p| p.is_some_and(|p| p != Paint::Nothing));
         let mirror = rng.bool();
@@ -89,13 +105,38 @@ impl Crew {
     }
 }
 
-/// What is painted where in a real view. `None` where that is open.
-fn known(view: &View, reader: Option<&Reader>, device: &Device) -> Vec<Option<Paint>> {
+/// The bright places of a view that don't stand upright.
+fn maybe_paint(view: &View) -> Vec<bool> {
     let bright = view.bright();
     // What stands upright surely isn't paint, so the network can learn that.
-    let maybe: Vec<bool> = bright.iter().zip(upright(&bright)).map(|(b, up)| *b && !up).collect();
-    let seen = reader.map(|reader| reader.read(view, device));
-    let place = |at: usize| {
+    bright.iter().zip(upright(&bright)).map(|(b, up)| *b && !up).collect()
+}
+
+/// What a person says is painted where. `None` where that is open.
+fn reviewed_paint(view: &View, labels: &Labelled) -> Vec<Option<Paint>> {
+    let maybe = maybe_paint(view);
+    let paint = |at: usize| {
+        let p = place((at / COLUMNS) as f64 + 0.5, (at % COLUMNS) as f64 + 0.5);
+        if !view.seen[at] || labels.unsure.iter().any(|area| within(p, *area)) {
+            return None;
+        }
+        let kinds = || labels.shapes.iter().filter(|s| s.distance(p) <= 0.0).map(Shape::kind);
+        match kinds().find(|k| *k != Paint::Nothing).or_else(|| kinds().next()) {
+            Some(Paint::Nothing) => Some(Paint::Nothing),
+            // Outlines are coarser than the paint.
+            Some(kind) => maybe[at].then_some(kind),
+            // Bright and not mentioned: nobody looked.
+            None => (!near(&maybe, at)).then_some(Paint::Nothing),
+        }
+    };
+    (0..ROWS * COLUMNS).map(paint).collect()
+}
+
+/// What is painted where in a real view, as far as can be told without a person.
+fn known(view: &View, teacher: Option<&Reader>, device: &Device) -> Vec<Option<Paint>> {
+    let maybe = maybe_paint(view);
+    let seen = teacher.map(|teacher| teacher.read(view, device));
+    let paint = |at: usize| {
         if !view.seen[at] {
             return None;
         }
@@ -109,7 +150,7 @@ fn known(view: &View, reader: Option<&Reader>, device: &Device) -> Vec<Option<Pa
             _ => None,
         }
     };
-    let mut paint: Vec<_> = (0..ROWS * COLUMNS).map(place).collect();
+    let mut paint: Vec<_> = (0..ROWS * COLUMNS).map(paint).collect();
     forget_specks(&mut paint, &maybe);
     paint
 }
@@ -248,7 +289,7 @@ impl Road {
             }
         } else if kind < 0.38 {
             let x = left + lane * f64::from(rng.i32(0..lanes));
-            shapes.push((Paint::Stop, bar(x + 0.1, at, lane - 0.2, 0.3 + rng.f64() * 0.4)));
+            shapes.push((Paint::Stop, bar(x + 0.1, at, lane - 0.2, 0.3 + rng.f64() * 0.7)));
         } else if kind < 0.52 {
             // Teeth of a yield line, pointing at who has to wait.
             let (base, height) = (0.4 + rng.f64() * 0.25, 0.5 + rng.f64() * 0.3);
@@ -512,5 +553,26 @@ mod tests {
             };
             assert_eq!(*paint, expected, "{at}");
         }
+    }
+
+    #[test]
+    fn believes_the_reviewer() {
+        // Two bright lines, one of them the top of a wall, and a third nobody mentioned.
+        let line = |at: usize, column: usize| (column..column + 3).contains(&(at % COLUMNS));
+        let bright = |at: &usize| [100, 140, 180].iter().any(|c| line(*at, *c));
+        let pixels = (0..ROWS * COLUMNS).map(|at| [if bright(&at) { 200 } else { 90 }; 3]).collect();
+        let view = View { pixels, seen: vec![true; ROWS * COLUMNS] };
+        let along = |column: usize, kind| {
+            let ([left, near], [right, far]) = (place(ROWS as f64, column as f64), place(0.0, column as f64 + 3.0));
+            Shape::Area { kind, outline: vec![[left, near], [right, near], [right, far], [left, far]] }
+        };
+        let shapes = vec![along(100, Paint::Line), along(140, Paint::Nothing)];
+        let labels = Labelled { ms: 0, shapes, zones: Vec::new(), unsure: Vec::new() };
+        let paint = reviewed_paint(&view, &labels);
+        let row = 100 * COLUMNS;
+        assert_eq!(paint[row + 101], Some(Paint::Line));
+        assert_eq!(paint[row + 141], Some(Paint::Nothing));
+        assert_eq!(paint[row + 181], None);
+        assert_eq!(paint[row + 120], Some(Paint::Nothing));
     }
 }

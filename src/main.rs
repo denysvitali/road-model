@@ -16,6 +16,7 @@ mod model;
 mod mp4;
 mod osm;
 mod paint;
+mod paint_labels;
 mod paint_test;
 mod roadwork;
 mod route;
@@ -40,7 +41,7 @@ use crate::labels::{Labels, Sign, View};
 use crate::locate::Source;
 use crate::osm::Roads;
 use crate::paint::Reader;
-use crate::paint_test::PaintLabels;
+use crate::paint_labels::PaintLabels;
 use crate::roadwork::Crew;
 use crate::train::Drive;
 
@@ -109,6 +110,9 @@ enum Command {
         /// Go on from this model.
         #[arg(long)]
         from: Option<PathBuf>,
+        /// Also learn from the paint that this model sees where nobody reviewed.
+        #[arg(long)]
+        teacher: Option<PathBuf>,
         /// Write some training pictures to this folder instead.
         #[arg(long)]
         preview: Option<PathBuf>,
@@ -247,18 +251,18 @@ fn main() -> Result<()> {
             let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
             judge::train(&drives, &signs, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
-        Command::TrainPaint { output, drives, minutes, from, preview } => {
+        Command::TrainPaint { output, drives, minutes, from, teacher, preview } => {
             let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
-            let reader = from.as_ref().map(|path| Reader::load(path, &Device::flex())).transpose()?;
+            let teacher = teacher.map(|path| Reader::load(&path, &Device::flex())).transpose()?;
             if let Some(folder) = preview {
                 std::fs::create_dir_all(&folder)?;
-                let mut crew = Crew::new(train::roads(&drives, 0.05)?, reader.as_ref(), 3)?;
+                let mut crew = Crew::new(train::roads(&drives, 0.05)?, teacher.as_ref(), 3)?;
                 for i in 0..24 {
                     crew.scene().to_image().save(folder.join(format!("{i:02}.jpg")))?;
                 }
                 return Ok(());
             }
-            let crew = Crew::new(train::roads(&drives, 1.0)?, reader.as_ref(), 2)?;
+            let crew = Crew::new(train::roads(&drives, 1.0)?, teacher.as_ref(), 2)?;
             paint::train(crew, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
         Command::Detect { video, model, output, judge, score, labels, boxes } => {

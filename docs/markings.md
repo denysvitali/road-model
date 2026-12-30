@@ -9,11 +9,13 @@ The output has two layers, told apart by `kind`:
 - `paint`: every piece of paint seen, with its exact outline. Only specks under 0.06 m² are left out.
 - `marking`: what the paint amounts to. Lines, solid or dashed with their spacing, whole crossings and hatched areas. Classes have the names of `Marking` in fsdviz.
 
-The network learns from [made-up markings](../src/roadwork.rs) on real roads. Real paint is there already, so what is bright counts as unknown, except what is smeared away from the camera: that stands upright and can't be paint. With `--from`, real paint that is bright and that the earlier model recognises is taught as well.
+The network learns from [made-up markings](../src/roadwork.rs) on real roads, half of them with made-up strips of light and shadow. Real paint is there already, so what is bright counts as unknown, except:
 
-`paint.json` of a [drive](training.md) has hand-labelled views from its test stretches, in metres to the right and ahead of the camera. `evaluate-paint` compares.
+- What is smeared away from the camera stands upright and can't be paint.
+- `paint-reviewed.json` of a [drive](training.md) says what is paint and what isn't in some views.
+- `--teacher MODEL` adds what an earlier model sees in all others. Review first: a teacher passes on its mistakes.
 
-Half of the pictures also get made-up strips of light and shadow, which are no paint.
+`paint.json` has hand-labelled views from the test stretches. Both files are in metres to the right and ahead of the camera, see [paint_labels.rs](../src/paint_labels.rs). `evaluate-paint` compares, and `--draw` helps to find views worth a review.
 
 ## Results
 
@@ -21,18 +23,27 @@ Half of the pictures also get made-up strips of light and shadow, which are no p
 
 | | First drive, found | right | Village on the second drive, found | right |
 | --- | --- | --- | --- | --- |
-| Any | 95 % | 83 % | 92 % | 71 % |
-| Lines | 96 % | 79 % | 92 % | 76 % |
-| Zebra | 100 % | 69 % | 93 % | 74 % |
-| Hatched areas | 100 % | 93 % | 99 % | 47 % |
+| Any | 94 % | 89 % | 93 % | 88 % |
+| Lines | 93 % | 88 % | 92 % | 90 % |
+| Zebra | 100 % | 67 % | 94 % | 75 % |
+| Hatched areas | 100 % | 95 % | 100 % | 92 % |
+| Stop | 44 % | 100 % | | |
+
+How "any" got there:
+
+| | First drive, found | right | Village, found | right |
+| --- | --- | --- | --- | --- |
+| Made-up paint, with its own finds as teacher | 95 % | 83 % | 92 % | 71 % |
+| + 132 reviewed views, no teacher, 40 min | 92 % | 89 % | 92 % | 83 % |
+| + 63 reviewed views from towns, then as its own teacher, 50 min | 94 % | 89 % | 93 % | 88 % |
 
 Hatched areas are mostly labelled as boxes, which count as found once a tenth is painted. Their numbers flatter.
 
-Independent check: dashes on Italian motorways are 12.00 m apart. Of 951 dashed motorway lines over 60 m, 64 % measure 11 to 13 m, with a median of 11.5 m over all.
+Independent check: dashes on Italian motorways are 12.00 m apart. Of 735 dashed motorway lines over 60 m, 79 % measure 11 to 13 m, with a median of 11.75 m over all.
 
 Known flaws:
 
-- Three in ten painted places in the village are no paint: plants on traffic islands, the car in front, patches of sunlight.
-- Pale stripes in full sun are found in part. The two labelled stop lines are missed. Arrows and give-way lines don't occur in the test, so nobody knows how good they are.
-- Of 27 crossings in OpenStreetMap that the car drove over, `marking` has 14.
+- Plants on traffic islands still pass for paint now and then, mostly next to a crossing.
+- The test has just two pieces of one stop line, and no arrows or give-way lines, so nobody knows how good these are.
+- Of 27 crossings in OpenStreetMap that the car drove over, `marking` has 16. Some of them are in reviewed views.
 - Hills and crests shift what is far ahead, because the road is taken to be flat.

@@ -3,91 +3,18 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use burn::tensor::Device;
-use serde::Deserialize;
 
-use crate::atlas::segment;
 use crate::ground::{COLUMNS, ROWS, View, place};
 use crate::paint::{COARSE, Paint, Reader};
+use crate::paint_labels::{Labelled, PaintLabels, Shape, Zone, within};
 use crate::video;
 
 /// Paint this far off still counts, metres. Lines of double lines are as close as that.
 const TOLERANCE: f64 = 0.15;
 /// Share of a zone that has to be painted: it holds stripes or letters with gaps between.
 const FILLED: f64 = 0.1;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PaintLabels {
-    frames: Vec<Frame>,
-}
-
-/// All in metres to the right and ahead of the camera.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Frame {
-    ms: u64,
-    shapes: Vec<Shape>,
-    /// Boxes with paint of one kind, too intricate to outline.
-    zones: Vec<Zone>,
-    /// Boxes where nobody could tell: left, near, right, far.
-    unsure: Vec<[f64; 4]>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Shape {
-    Line { kind: Paint, width: f64, points: Vec<[f64; 2]> },
-    Area { kind: Paint, outline: Vec<[f64; 2]> },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Zone {
-    kind: Paint,
-    area: [f64; 4],
-}
-
-impl PaintLabels {
-    pub fn read(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("in {}", path.display()))
-    }
-}
-
-impl Shape {
-    fn kind(&self) -> Paint {
-        match self {
-            Self::Line { kind, .. } | Self::Area { kind, .. } => *kind,
-        }
-    }
-
-    /// Metres from its paint, 0 inside.
-    fn distance(&self, p: [f64; 2]) -> f64 {
-        let along = |points: &[[f64; 2]], closed: bool| {
-            let count = if closed { points.len() } else { points.len() - 1 };
-            (0..count).map(|i| segment(p, points[i], points[(i + 1) % points.len()])).fold(f64::MAX, f64::min)
-        };
-        match self {
-            Self::Line { width, points, .. } => (along(points, false) - width / 2.0).max(0.0),
-            Self::Area { outline, .. } if inside(p, outline) => 0.0,
-            Self::Area { outline, .. } => along(outline, true),
-        }
-    }
-}
-
-fn inside(p: [f64; 2], outline: &[[f64; 2]]) -> bool {
-    let crossings = (0..outline.len()).filter(|&i| {
-        let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
-        (a[1] <= p[1]) != (b[1] <= p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
-    });
-    crossings.count() % 2 == 1
-}
-
-fn within(p: [f64; 2], [left, near, right, far]: [f64; 4]) -> bool {
-    (left..=right).contains(&p[0]) && (near..=far).contains(&p[1])
-}
 
 #[derive(Default, Clone, Copy)]
 struct Count {
@@ -102,7 +29,7 @@ struct Count {
 /// Draws what it sees to `folder`, if there is one.
 pub fn evaluate(video: &Path, labels: &PaintLabels, reader: &Reader, folder: Option<&Path>) -> Result<()> {
     let device = Device::flex();
-    let frames: HashMap<u64, &Frame> = labels.frames.iter().map(|f| (f.ms, f)).collect();
+    let frames: HashMap<u64, &Labelled> = labels.frames.iter().map(|f| (f.ms, f)).collect();
     // The place of `Nothing` counts paint of any kind.
     let mut counts = [Count::default(); Paint::ALL.len()];
     video::read_frames(
@@ -133,7 +60,7 @@ pub fn evaluate(video: &Path, labels: &PaintLabels, reader: &Reader, folder: Opt
     Ok(())
 }
 
-fn compare(frame: &Frame, view: &View, paint: &[Paint], counts: &mut [Count]) {
+fn compare(frame: &Labelled, view: &View, paint: &[Paint], counts: &mut [Count]) {
     let columns = COLUMNS / COARSE;
     let cells: Vec<_> = (0..paint.len())
         .filter_map(|cell| {
@@ -192,19 +119,4 @@ fn draw(view: &View, paint: &[Paint]) -> image::RgbImage {
             paint[row / COARSE * (COLUMNS / COARSE) + column / COARSE].colour()
         })
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn distances() {
-        let line = Shape::Line { kind: Paint::Line, width: 0.2, points: vec![[0.0, 0.0], [0.0, 10.0]] };
-        assert_eq!(line.distance([0.05, 5.0]), 0.0);
-        assert!((line.distance([0.5, 5.0]) - 0.4).abs() < 1e-9);
-        let area = Shape::Area { kind: Paint::Zebra, outline: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 3.0], [0.0, 3.0]] };
-        assert_eq!(area.distance([0.5, 1.0]), 0.0);
-        assert!((area.distance([2.0, 1.0]) - 1.0).abs() < 1e-9);
-    }
 }

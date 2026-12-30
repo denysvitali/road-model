@@ -20,6 +20,7 @@ use crate::kinds::{self, Kind};
 use crate::labels::Labels;
 use crate::locate::PixelBox;
 use crate::model::{Batch, Finder, overlap, shared};
+use crate::paint_labels::{Labelled, PaintLabels};
 use crate::synth::{BACKGROUND, Background, Backgrounds, Painter};
 use crate::{art, camera, video};
 
@@ -48,10 +49,13 @@ pub struct Drive {
     known: Known,
     /// All that a model saw.
     seen: Option<Boxes>,
+    /// Reviewed views of the road by their milliseconds.
+    paint: HashMap<u64, Labelled>,
 }
 
 impl Drive {
-    /// Needs `video.mp4` and `labels.json`. `reviewed.json` and `boxes.json` go together.
+    /// Needs `video.mp4` and `labels.json`. `reviewed.json` and `boxes.json` go together, `paint-reviewed.json` is for
+    /// road markings.
     pub fn read(folder: &Path) -> Result<Self> {
         let labels = Labels::read(&folder.join("labels.json"))?;
         let reviewed = folder.join("reviewed.json");
@@ -61,7 +65,10 @@ impl Drive {
         } else {
             (Known::default(), None)
         };
-        Ok(Self { video: folder.join("video.mp4"), labels, known, seen })
+        let paint = folder.join("paint-reviewed.json");
+        let paint = if paint.exists() { PaintLabels::read(&paint)?.frames } else { Vec::new() };
+        let paint = paint.into_iter().map(|view| (view.ms, view)).collect();
+        Ok(Self { video: folder.join("video.mp4"), labels, known, seen, paint })
     }
 
     /// Milliseconds of the frames where the car goes slowly.
@@ -150,7 +157,7 @@ impl Known {
 }
 
 /// Views of the road from above, away from the test stretches. `share` of them all.
-pub fn roads(drives: &[Drive], share: f64) -> Result<Vec<View>> {
+pub fn roads(drives: &[Drive], share: f64) -> Result<Vec<(View, Option<&Labelled>)>> {
     let mut views = Vec::new();
     for drive in drives {
         let mut rng = Rng::with_seed(7);
@@ -158,11 +165,12 @@ pub fn roads(drives: &[Drive], share: f64) -> Result<Vec<View>> {
         video::read_frames(
             &drive.video,
             |time| {
-                let often = if slow.contains(&video::millis(time)) { 1.0 } else { ROADS };
-                drive.is_free(time) && rng.f64() < share * often
+                let ms = video::millis(time);
+                let often = if slow.contains(&ms) { 1.0 } else { ROADS };
+                drive.is_free(time) && (drive.paint.contains_key(&ms) || rng.f64() < share * often)
             },
-            |_, frame| {
-                views.push(View::new(&frame));
+            |time, frame| {
+                views.push((View::new(&frame), drive.paint.get(&video::millis(time))));
                 Ok(())
             },
         )?;

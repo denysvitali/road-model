@@ -11,6 +11,7 @@ Everything about a drive is in one folder, for example `data/drive1`:
 | `truth.geojson` | The same signs on the map, from `locate` |
 | `boxes.json` | All that a model saw, from `detect --boxes` |
 | `reviewed.json` | Which of these are signs, in the format of the labels without `stretches`. The class is the kind of sign or just `sign`, `none` for a look-alike or the back of a sign, or `unsure` |
+| `paint.json`, `paint-reviewed.json` | The same for [road markings](markings.md): test views, and reviewed ones to learn from |
 
 1. `train MODEL DRIVE...` pastes [sign graphics](../assets/signs), made-up signs and direction boards into the frames. `--preview FOLDER` shows such pictures.
 2. `detect --boxes` runs the model over the drives.
