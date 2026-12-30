@@ -42,12 +42,16 @@ fn group(kind: Paint) -> Option<Group> {
         Paint::Zebra => group(1.1, 3, (2.0, 40.0), (1.5, 8.0)),
         Paint::Stop => group(0.6, 1, (1.8, 15.0), (0.2, 1.0)),
         Paint::Yield => group(0.8, 3, (1.5, 15.0), (0.3, 1.5)),
-        Paint::Arrow => group(0.4, 1, (1.8, 8.0), (0.3, 2.5)),
+        Paint::Arrow => group(0.4, 1, (2.2, 8.0), (0.4, 2.5)),
         Paint::Hatch => group(2.5, 3, (2.0, 200.0), (0.4, 12.0)),
         Paint::Other => group(0.7, 2, (0.8, 12.0), (0.5, 5.0)),
     }
 }
 
+/// Lines go on over a gap of this length, metres, if nobody has seen what is there, and if they
+/// point at each other within this distance.
+const UNSEEN: f64 = 9.0;
+const ASIDE: f64 = 0.35;
 /// Two lines side by side are at least this wide together, metres.
 const DOUBLE: f64 = 0.33;
 /// Blue in paint against blue in the road around, below which it is yellow.
@@ -228,6 +232,58 @@ impl Sheet {
         groups
     }
 
+    /// Lines with their middles, in one piece where only the view between them is missing.
+    fn joined(&self, patches: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Point>)> {
+        let mut lines: Vec<_> =
+            patches.into_iter().map(|patch| (self.spine(&patch), patch)).map(|(s, p)| (p, s)).collect();
+        // Dirt has no direction.
+        let long = |line: &(Vec<usize>, Vec<Point>)| length(&line.1) >= 2.0;
+        loop {
+            let mut best: Option<(f64, usize, usize, bool, bool)> = None;
+            for a in (0..lines.len()).filter(|&i| long(&lines[i])) {
+                for b in (a + 1..lines.len()).filter(|&i| long(&lines[i])) {
+                    for (flip_a, flip_b) in [(false, false), (false, true), (true, false), (true, true)] {
+                        // Does the end of one lead to the start of the other?
+                        let (end, before) = tip(&lines[a].1, !flip_a);
+                        let (start, after) = tip(&lines[b].1, flip_b);
+                        let gap = (start[0] - end[0]).hypot(start[1] - end[1]);
+                        let nearest = best.map_or(UNSEEN, |b| b.0);
+                        if gap < nearest
+                            && ahead(before, end, start) < ASIDE
+                            && ahead(after, start, end) < ASIDE
+                            && self.is_unseen(end, start)
+                        {
+                            best = Some((gap, a, b, flip_a, flip_b));
+                        }
+                    }
+                }
+            }
+            let Some((_, a, b, flip_a, flip_b)) = best else { return lines };
+            let (cells, mut points) = lines.swap_remove(b);
+            let (all, line) = &mut lines[a];
+            if flip_a {
+                line.reverse();
+            }
+            if flip_b {
+                points.reverse();
+            }
+            line.extend(points);
+            all.extend(cells);
+        }
+    }
+
+    /// Whether hardly anything between two places was in view.
+    fn is_unseen(&self, a: Point, b: Point) -> bool {
+        let steps = ((b[0] - a[0]).hypot(b[1] - a[1]) / CELL) as usize + 1;
+        let seen = (0..=steps).filter(|&i| {
+            let at = [0, 1].map(|k| a[k] + (b[k] - a[k]) * i as f64 / steps as f64);
+            let [x, y] = [0, 1].map(|k| ((at[k] - self.corner[k]) / CELL) as usize);
+            x < self.size[0] && y < self.size[1] && self.seen[y * self.size[0] + x] > 0.0
+        });
+        // Ends are ragged by some cells.
+        seen.count() <= 10 + steps / 10
+    }
+
     /// The middle of a long thin patch, from end to end.
     fn spine(&self, patch: &[usize]) -> Vec<Point> {
         let inside: std::collections::HashSet<usize> = patch.iter().copied().collect();
@@ -261,6 +317,21 @@ impl Sheet {
         }
         sums.iter().filter(|(_, count)| *count > 0.0).map(|(sum, count)| sum.map(|v| v / count)).collect()
     }
+}
+
+/// The last (or first) point of a line and one two metres before it, to tell where it points.
+fn tip(points: &[Point], last: bool) -> (Point, Point) {
+    let at = |i: usize| if last { points[points.len() - 1 - i] } else { points[i] };
+    let back = (0..points.len()).find(|&i| (at(i)[0] - at(0)[0]).hypot(at(i)[1] - at(0)[1]) >= 2.0);
+    (at(0), at(back.unwrap_or(points.len() - 1)))
+}
+
+/// How far beside a target a line passes that comes from `before` over `end`, metres.
+fn ahead(before: Point, end: Point, target: Point) -> f64 {
+    let (dx, dy) = (end[0] - before[0], end[1] - before[1]);
+    let (tx, ty) = (target[0] - end[0], target[1] - end[1]);
+    let norm = dx.hypot(dy).max(1e-9);
+    if dx * tx + dy * ty <= 0.0 { f64::MAX } else { (dx * ty - dy * tx).abs() / norm }
 }
 
 /// Metres from a point to a straight line between two others.
@@ -401,11 +472,14 @@ fn shapes(sheet: &Sheet, ground: LocalFrame) -> Vec<Marking> {
     };
     let (lines, areas): (Vec<_>, Vec<_>) =
         sheet.patches(&kinds).into_iter().partition(|(kind, _)| *kind == Paint::Line);
-    for (kind, patch) in lines {
-        let spine = sheet.spine(&patch);
+    for (patch, spine) in sheet.joined(lines.into_iter().map(|(_, patch)| patch).collect()) {
+        let kind = Paint::Line;
         let long = length(&spine) + 5.0 * CELL;
         if long >= SHORTEST && spine.len() > 1 {
-            let width = patch.len() as f64 * CELL * CELL / long;
+            // Without the gaps, which have no cells.
+            let covered = patch.len() as f64 * CELL * CELL;
+            let painted = spine.windows(2).map(length).filter(|step| *step < 1.5).sum::<f64>() + 5.0 * CELL;
+            let width = covered / painted;
             found.push(marking(kind, &patch, simplify(&spine, 0.05), [long, width], 1));
         }
     }
@@ -482,6 +556,28 @@ mod tests {
         // Dirt of the size of a hand is not a stop line.
         assert_eq!(found.len(), 2);
         assert!((crossings[0].width - 4.0).abs() < 0.4 && (crossings[0].length - 4.7).abs() < 0.5);
+    }
+
+    #[test]
+    fn joins_lines_only_where_nobody_looked() {
+        let ground = LocalFrame::new(46.0, 9.0);
+        // Views reach 19 m, so 24 m from one to the next leaves a gap of 5 m.
+        let places = [[0.0, 0.0], [0.0, 24.0]];
+        let map = |painted: &dyn Fn(f64) -> bool| {
+            let mut sheet = Sheet::new(&places);
+            for camera in places {
+                let on = |right: f64, along: f64| (right - 1.0).abs() < 0.1 && painted(along);
+                let (view, paint) =
+                    look(|right, forward| if on(right, forward + camera[1]) { Paint::Line } else { Paint::Nothing });
+                sheet.add(&view, &paint, camera, 0.0, 1.0);
+            }
+            shapes(&sheet, ground)
+        };
+        let solid = map(&|_| true);
+        assert_eq!(solid.len(), 1);
+        assert!((solid[0].length - 43.2).abs() < 1.0 && solid[0].width < 0.3, "{} m", solid[0].length);
+        // Dashes of 3 m have gaps that everybody can see.
+        assert!(map(&|along| along.rem_euclid(7.5) < 3.0).len() >= 5);
     }
 
     #[test]

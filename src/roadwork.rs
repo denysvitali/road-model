@@ -62,6 +62,9 @@ impl Crew {
             .map(|at| (view.seen[source(at)] && !near(bright, source(at))).then_some(Paint::Nothing))
             .collect();
 
+        if rng.f32() < 0.5 {
+            sunshine(&mut pixels, rng);
+        }
         let road = Road::random(rng);
         let shapes = road.markings(rng);
         let coat = Coat::random(rng);
@@ -170,11 +173,12 @@ impl Road {
                 letters(&mut shapes, x, at, rng);
             }
         }
-        if rng.f32() < 0.2 {
+        if rng.f32() < 0.25 {
             // Hatched area beside a lane.
             let side = if rng.bool() { 1.0 } else { -1.0 };
-            let (from, width) = (side * (right + 0.2), 1.0 + rng.f64() * 2.5);
-            let (stripe, gap, slant) = (0.3 + rng.f64() * 0.4, 0.8 + rng.f64() * 1.5, side * (1.0 + rng.f64()));
+            let (from, width) = (side * (right + 0.2 - lane * f64::from(rng.i32(0..=1))), 1.0 + rng.f64() * 4.0);
+            // From nearly across the road to steep, with thin or broad stripes.
+            let (stripe, gap, slant) = (0.3 + rng.f64() * 0.8, 0.8 + rng.f64() * 2.0, side * 2.0 * (rng.f64() - 0.2));
             let mut z = -10.0;
             while z < 40.0 {
                 let (a, b) = (from, from + side * width);
@@ -184,6 +188,32 @@ impl Road {
             }
         }
         shapes
+    }
+}
+
+/// Strips of light and shadow over the road, as trees, poles and houses throw. No paint.
+fn sunshine(pixels: &mut [[f32; 3]], rng: &mut Rng) {
+    for _ in 0..rng.i32(1..=4) {
+        let gain = if rng.bool() { 0.5 + 0.35 * rng.f32() } else { 1.2 + 0.6 * rng.f32() };
+        let warm = 1.0 + 0.12 * rng.f32();
+        // Rows of its middle and half its depth, from a pole to a house.
+        let (middle, half) = (rng.f32() * ROWS as f32, 1.0 + 25.0 * rng.f32().powi(3));
+        let slope = (rng.f32() - 0.5) * 0.8;
+        let (wave, phase) = (0.02 + 0.08 * rng.f32(), 6.3 * rng.f32());
+        let swing = 5.0 * rng.f32().powi(2);
+        let (from, to) = (rng.i32(-100..COLUMNS as i32 / 2), rng.i32(COLUMNS as i32 / 2..COLUMNS as i32 + 100));
+        let soft = 0.6 + 2.0 * rng.f32();
+        for (at, pixel) in pixels.iter_mut().enumerate() {
+            let (row, column) = ((at / COLUMNS) as f32, (at % COLUMNS) as f32);
+            if !(from..to).contains(&(column as i32)) {
+                continue;
+            }
+            let centre = middle + (column - COLUMNS as f32 / 2.0) * slope * 0.5 + swing * (column * wave + phase).sin();
+            let share = ((half - (row - centre).abs()) / soft + 0.5).clamp(0.0, 1.0);
+            let gain = 1.0 + (gain - 1.0) * share;
+            let warm = if gain > 1.0 { 1.0 + (warm - 1.0) * share } else { 1.0 };
+            *pixel = [pixel[0] * gain * warm, pixel[1] * gain, pixel[2] * gain / warm].map(|v| v.min(1.0));
+        }
     }
 }
 
