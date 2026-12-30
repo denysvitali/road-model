@@ -2,7 +2,8 @@
 
 use serde_json::{Value, json};
 
-use crate::atlas::Marking;
+use crate::atlas::{Layer, Marking};
+use crate::lanes::Pattern;
 use crate::locate::{Located, PixelBox};
 use crate::paint::Paint;
 use crate::track::Pose;
@@ -70,18 +71,22 @@ pub fn signs(signs: &[Sign]) -> Value {
 pub fn markings(markings: &[Marking]) -> Value {
     let features = markings.iter().map(|m| {
         let mut points: Vec<_> = m.points.iter().map(|(lat, lon)| json!([round(*lon, 7), round(*lat, 7)])).collect();
-        let geometry = if m.kind == Paint::Line {
+        let geometry = if m.layer == Layer::Marking && m.kind == Paint::Line {
             json!({ "type": "LineString", "coordinates": points })
         } else {
             points.extend(points.first().cloned());
             json!({ "type": "Polygon", "coordinates": [points] })
         };
+        let dashes = m.pattern.and_then(|p| if let Pattern::Dashed(dashes) = p { dashes } else { None });
         feature(
             geometry,
             json!({
-                "kind": "marking",
+                "kind": if m.layer == Layer::Paint { "paint" } else { "marking" },
                 "class": m.kind.name(),
-                "double": m.is_double(),
+                "pattern": m.pattern.map(|p| if p == Pattern::Solid { "solid" } else { "dashed" }),
+                "dash_m": dashes.map(|d| d.0),
+                "gap_m": dashes.map(|d| d.1),
+                "double": m.double,
                 "colour": if m.yellow { "yellow" } else { "white" },
                 "width_m": round(m.width, 2),
                 "length_m": round(m.length, 1),

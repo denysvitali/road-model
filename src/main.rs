@@ -10,6 +10,7 @@ mod ground;
 mod judge;
 mod kinds;
 mod labels;
+mod lanes;
 mod locate;
 mod model;
 mod mp4;
@@ -248,15 +249,16 @@ fn main() -> Result<()> {
         }
         Command::TrainPaint { output, drives, minutes, from, preview } => {
             let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
+            let reader = from.as_ref().map(|path| Reader::load(path, &Device::flex())).transpose()?;
             if let Some(folder) = preview {
                 std::fs::create_dir_all(&folder)?;
-                let mut crew = Crew::new(train::roads(&drives, 0.05)?, 3)?;
+                let mut crew = Crew::new(train::roads(&drives, 0.05)?, reader.as_ref(), 3)?;
                 for i in 0..24 {
                     crew.scene().to_image().save(folder.join(format!("{i:02}.jpg")))?;
                 }
                 return Ok(());
             }
-            let crew = Crew::new(train::roads(&drives, 1.0)?, 2)?;
+            let crew = Crew::new(train::roads(&drives, 1.0)?, reader.as_ref(), 2)?;
             paint::train(crew, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
         Command::Detect { video, model, output, judge, score, labels, boxes } => {

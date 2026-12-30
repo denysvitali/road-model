@@ -5,7 +5,9 @@ use fastrand::Rng;
 use image::RgbImage;
 
 use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, View, upright};
-use crate::paint::Paint;
+use burn::tensor::Device;
+
+use crate::paint::{COARSE, Paint, Reader};
 
 /// Metres to the right and ahead.
 type Point = [f64; 2];
@@ -33,46 +35,138 @@ impl Scene {
 
 /// Paints roads.
 pub struct Crew {
-    roads: Vec<(View, Vec<bool>)>,
+    /// With the paint that is there already, as far as we know it.
+    roads: Vec<(View, Vec<Option<Paint>>)>,
     rng: Rng,
 }
 
 impl Crew {
-    pub fn new(views: Vec<View>, seed: u64) -> Result<Self> {
+    /// With an earlier model, real paint counts as well: what it sees and is brighter than the road.
+    pub fn new(views: Vec<View>, reader: Option<&Reader>, seed: u64) -> Result<Self> {
         ensure!(!views.is_empty(), "no roads to paint");
-        let roads = views.into_iter().map(|view| {
-            let bright = view.bright();
-            // What stands upright surely isn't paint, so the network can learn that.
-            let maybe = bright.iter().zip(upright(&bright)).map(|(b, up)| *b && !up).collect();
-            (view, maybe)
+        let threads = std::thread::available_parallelism()?.get();
+        let share = views.len().div_ceil(threads);
+        let mut views = views.into_iter();
+        let shares: Vec<Vec<View>> = (0..threads).map(|_| views.by_ref().take(share).collect()).collect();
+        let roads = std::thread::scope(|scope| {
+            let running: Vec<_> = shares
+                .into_iter()
+                .map(|views| {
+                    scope.spawn(move || {
+                        let device = Device::flex();
+                        let known = |view: View| (known(&view, reader, &device), view);
+                        views.into_iter().map(known).map(|(paint, view)| (view, paint)).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            running.into_iter().flat_map(|thread| thread.join().expect("looking at roads")).collect()
         });
-        let roads = roads.collect();
         Ok(Self { roads, rng: Rng::with_seed(seed) })
     }
 
     pub fn scene(&mut self) -> Scene {
         let rng = &mut self.rng;
-        let (view, bright) = &self.roads[rng.usize(..self.roads.len())];
+        let (view, there) = &self.roads[rng.usize(..self.roads.len())];
+        // Half of the time nothing covers the real paint.
+        let untouched = rng.bool() && there.iter().any(|p| p.is_some_and(|p| p != Paint::Nothing));
         let mirror = rng.bool();
         let source = |at: usize| if mirror { at / COLUMNS * COLUMNS + COLUMNS - 1 - at % COLUMNS } else { at };
         let mut pixels: Vec<[f32; 3]> =
             (0..ROWS * COLUMNS).map(|at| view.pixels[source(at)].map(|v| f32::from(v) / 255.0)).collect();
-        // Real paint is there already, but we don't know of what kind.
-        let mut paint: Vec<_> = (0..ROWS * COLUMNS)
-            .map(|at| (view.seen[source(at)] && !near(bright, source(at))).then_some(Paint::Nothing))
-            .collect();
+        let mut paint: Vec<_> = (0..ROWS * COLUMNS).map(|at| there[source(at)]).collect();
 
         if rng.f32() < 0.5 {
             sunshine(&mut pixels, rng);
         }
         let road = Road::random(rng);
-        let shapes = road.markings(rng);
+        let shapes = if untouched { Vec::new() } else { road.markings(rng) };
         let coat = Coat::random(rng);
         for (kind, outline) in shapes {
             coat.apply(&road.bend(&outline), kind, &mut pixels, &mut paint, &|at| view.seen[source(at)]);
         }
         develop(&mut pixels, rng);
         Scene { pixels, paint }
+    }
+}
+
+/// What is painted where in a real view. `None` where that is open.
+fn known(view: &View, reader: Option<&Reader>, device: &Device) -> Vec<Option<Paint>> {
+    let bright = view.bright();
+    // What stands upright surely isn't paint, so the network can learn that.
+    let maybe: Vec<bool> = bright.iter().zip(upright(&bright)).map(|(b, up)| *b && !up).collect();
+    let seen = reader.map(|reader| reader.read(view, device));
+    let place = |at: usize| {
+        if !view.seen[at] {
+            return None;
+        }
+        let kind = seen
+            .as_ref()
+            .map_or(Paint::Nothing, |s| s[at / COLUMNS / COARSE * (COLUMNS / COARSE) + at % COLUMNS / COARSE]);
+        match (maybe[at], kind) {
+            (true, Paint::Line | Paint::Zebra | Paint::Hatch) => Some(kind),
+            // Bright, but not known, or known, but not bright: anything goes.
+            (false, Paint::Nothing) if !near(&maybe, at) => Some(Paint::Nothing),
+            _ => None,
+        }
+    };
+    let mut paint: Vec<_> = (0..ROWS * COLUMNS).map(place).collect();
+    forget_specks(&mut paint, &maybe);
+    paint
+}
+
+/// Real paint comes in pieces of some size on a plain road. Grass and railings are bright in many
+/// small places, and what the earlier model takes for paint there is open.
+fn forget_specks(paint: &mut [Option<Paint>], bright: &[bool]) {
+    /// Cells of a piece of paint, and half the side of the square around that has to be plain.
+    const PIECE: usize = 40;
+    const AROUND: usize = 20;
+    /// Largest bright share of the square.
+    const BUSY: f64 = 0.35;
+    // Sums over all cells above and to the left, to count in squares.
+    let mut sums = vec![0u32; (ROWS + 1) * (COLUMNS + 1)];
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            let at = (row + 1) * (COLUMNS + 1) + column + 1;
+            sums[at] = sums[at - 1] + sums[at - COLUMNS - 1] - sums[at - COLUMNS - 2]
+                + u32::from(bright[row * COLUMNS + column]);
+        }
+    }
+    let share = |at: usize| {
+        let (row, column) = (at / COLUMNS, at % COLUMNS);
+        let (top, bottom) = (row.saturating_sub(AROUND), (row + AROUND + 1).min(ROWS));
+        let (left, right) = (column.saturating_sub(AROUND), (column + AROUND + 1).min(COLUMNS));
+        let sum = |r: usize, c: usize| f64::from(sums[r * (COLUMNS + 1) + c]);
+        (sum(bottom, right) - sum(top, right) - sum(bottom, left) + sum(top, left))
+            / ((bottom - top) * (right - left)) as f64
+    };
+    let is_paint = |p: Option<Paint>| p.is_some_and(|p| p != Paint::Nothing);
+    let mut done = vec![false; paint.len()];
+    for start in 0..paint.len() {
+        if done[start] || !is_paint(paint[start]) {
+            continue;
+        }
+        done[start] = true;
+        let mut piece = vec![start];
+        let mut next = 0;
+        while next < piece.len() {
+            let (row, column) = (piece[next] / COLUMNS, piece[next] % COLUMNS);
+            for r in row.saturating_sub(1)..(row + 2).min(ROWS) {
+                for c in column.saturating_sub(1)..(column + 2).min(COLUMNS) {
+                    let near = r * COLUMNS + c;
+                    if !done[near] && is_paint(paint[near]) {
+                        done[near] = true;
+                        piece.push(near);
+                    }
+                }
+            }
+            next += 1;
+        }
+        let busy = piece.iter().map(|&at| share(at)).sum::<f64>() / piece.len() as f64;
+        if piece.len() < PIECE || busy > BUSY {
+            for at in piece {
+                paint[at] = None;
+            }
+        }
     }
 }
 
@@ -296,8 +390,9 @@ const PATCH: usize = 8;
 
 impl Coat {
     fn random(rng: &mut Rng) -> Self {
-        let bright = 1.25 + 1.3 * rng.f32();
-        let tint = if rng.f32() < 0.12 { [1.05, 0.95, 0.45] } else { [1.0; 3] };
+        // From worn paint that hardly stands out to new paint.
+        let bright = 1.12 + 1.4 * rng.f32().powf(1.3);
+        let tint = if rng.f32() < 0.12 { [1.05, 0.95, 0.45] } else { [0; 3].map(|_| 0.94 + 0.12 * rng.f32()) };
         let grain = (0..(ROWS / PATCH + 2) * (COLUMNS / PATCH + 2)).map(|_| rng.f32()).collect();
         Self { gain: tint.map(|t| (bright * t).max(0.8)), wear: 0.8 * rng.f32().powi(2), grain }
     }
@@ -384,10 +479,38 @@ impl Coat {
 }
 
 fn develop(pixels: &mut [[f32; 3]], rng: &mut Rng) {
-    let gain = [0; 3].map(|_| 0.92 + 0.16 * rng.f32());
+    // Evening sun and shade under trees colour the whole picture.
+    let warm = 0.85 + 0.3 * rng.f32();
+    let gain = [warm, 1.0, 1.0 / warm].map(|v| v * (0.94 + 0.12 * rng.f32()));
     let (exposure, gamma, noise) = (0.7 + 0.6 * rng.f32(), 0.8 + 0.4 * rng.f32(), 0.03 * rng.f32());
     for p in pixels {
         let grain = (rng.f32() + rng.f32() - 1.0) * noise;
         *p = [0, 1, 2].map(|i| ((p[i] * exposure * gain[i]).max(0.0).powf(gamma) + grain).clamp(0.0, 1.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_lines_and_forgets_grass() {
+        let line = |at: usize| (30..33).contains(&(at % COLUMNS));
+        // Bright blades, one every other column.
+        let grass = |at: usize| at % COLUMNS > 150 && at % 2 == 0;
+        let bright: Vec<_> = (0..ROWS * COLUMNS).map(|at| line(at) || grass(at)).collect();
+        let mut paint: Vec<_> = bright.iter().map(|b| Some(if *b { Paint::Line } else { Paint::Nothing })).collect();
+        // A speck on the plain road.
+        paint[100 * COLUMNS + 90] = Some(Paint::Zebra);
+        forget_specks(&mut paint, &bright);
+        // At the edge of the grass one can't be sure.
+        for (at, paint) in paint.iter().enumerate().filter(|(at, _)| !(145..175).contains(&(at % COLUMNS))) {
+            let expected = match () {
+                () if line(at) => Some(Paint::Line),
+                () if grass(at) || at == 100 * COLUMNS + 90 => None,
+                () => Some(Paint::Nothing),
+            };
+            assert_eq!(*paint, expected, "{at}");
+        }
     }
 }

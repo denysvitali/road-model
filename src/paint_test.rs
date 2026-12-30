@@ -103,6 +103,7 @@ struct Count {
 pub fn evaluate(video: &Path, labels: &PaintLabels, reader: &Reader, folder: Option<&Path>) -> Result<()> {
     let device = Device::flex();
     let frames: HashMap<u64, &Frame> = labels.frames.iter().map(|f| (f.ms, f)).collect();
+    // The place of `Nothing` counts paint of any kind.
     let mut counts = [Count::default(); Paint::ALL.len()];
     video::read_frames(
         video,
@@ -118,11 +119,11 @@ pub fn evaluate(video: &Path, labels: &PaintLabels, reader: &Reader, folder: Opt
             Ok(())
         },
     )?;
-    for (kind, count) in Paint::ALL.iter().zip(counts).skip(1).filter(|(_, c)| c.labelled + c.painted > 0) {
+    for (kind, count) in Paint::ALL.iter().zip(counts).filter(|(_, c)| c.labelled + c.painted > 0) {
         let percent = |part: usize, whole: usize| 100.0 * part as f64 / whole.max(1) as f64;
         println!(
             "{:8} found {:3.0} % of {:5} places   right {:3.0} % of {:5} painted",
-            format!("{kind:?}").to_lowercase(),
+            if *kind == Paint::Nothing { "any".into() } else { format!("{kind:?}").to_lowercase() },
             percent(count.found, count.labelled),
             count.labelled,
             percent(count.right, count.painted),
@@ -142,8 +143,9 @@ fn compare(frame: &Frame, view: &View, paint: &[Paint], counts: &mut [Count]) {
             known.then_some((p, paint[cell]))
         })
         .collect();
-    let painted_near = |p: [f64; 2], kind: Paint| {
-        cells.iter().any(|(q, k)| *k == kind && (q[0] - p[0]).hypot(q[1] - p[1]) <= TOLERANCE + 0.1)
+    let painted_near = |p: [f64; 2], kind: Option<Paint>| {
+        let wanted = |k: Paint| kind.map_or(k != Paint::Nothing, |kind| k == kind);
+        cells.iter().any(|(q, k)| wanted(*k) && (q[0] - p[0]).hypot(q[1] - p[1]) <= TOLERANCE + 0.1)
     };
     for (p, kind) in cells.iter().copied() {
         if kind != Paint::Nothing {
@@ -153,11 +155,22 @@ fn compare(frame: &Frame, view: &View, paint: &[Paint], counts: &mut [Count]) {
             // Zones hold their borders as well, which may be lines.
             let zone = |z: &Zone| within(p, z.area) && (z.kind == kind || kind == Paint::Line);
             count.right += usize::from(frame.shapes.iter().any(here) || frame.zones.iter().any(zone));
+            let any = &mut counts[Paint::Nothing as usize];
+            any.painted += 1;
+            any.right += usize::from(
+                frame.shapes.iter().any(|s| s.distance(p) <= TOLERANCE)
+                    || frame.zones.iter().any(|z| within(p, z.area)),
+            );
+        }
+        if frame.shapes.iter().any(|s| s.distance(p) < 0.03) {
+            let any = &mut counts[Paint::Nothing as usize];
+            any.labelled += 1;
+            any.found += usize::from(painted_near(p, None));
         }
         for shape in frame.shapes.iter().filter(|s| s.distance(p) < 0.03) {
             let count = &mut counts[shape.kind() as usize];
             count.labelled += 1;
-            count.found += usize::from(kind == shape.kind() || painted_near(p, shape.kind()));
+            count.found += usize::from(kind == shape.kind() || painted_near(p, Some(shape.kind())));
         }
     }
     for zone in &frame.zones {

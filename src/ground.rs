@@ -5,13 +5,13 @@ use image::RgbImage;
 use crate::camera;
 
 /// Rows along the road, the first is the farthest, and columns from left to right.
-pub const ROWS: usize = 192;
+pub const ROWS: usize = 224;
 pub const COLUMNS: usize = 256;
 /// Metres per row and column.
 pub const ROW: f64 = 0.10;
 pub const COLUMN: f64 = 0.05;
 /// Nearest edge of the grid. The bonnet hides what is closer.
-pub const NEAR: f64 = 6.8;
+pub const NEAR: f64 = 5.2;
 
 pub struct View {
     /// RGB, 0..=255. Rows by columns.

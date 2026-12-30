@@ -1,12 +1,12 @@
 //! Puts the paint of all views on one map and turns it into shapes.
 
-use std::collections::VecDeque;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
 use burn::tensor::Device;
 
 use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, View};
+use crate::lanes::{Lanes, Pattern};
 use crate::paint::{COARSE, Paint, Reader};
 use crate::track::{LocalFrame, Pose};
 use crate::video;
@@ -19,54 +19,78 @@ const SECTION: f64 = 150.0;
 const REACH: f64 = NEAR + ROWS as f64 * ROW + 1.0;
 /// Share of the views of a place that have to see paint there.
 const AGREE: f32 = 0.5;
-/// Shorter lines and smaller patches are dirt, metres and square metres.
-const SHORTEST: f64 = 0.8;
+/// Smaller patches are dirt, square metres.
 const SMALLEST: f64 = 0.06;
 
-/// What a marking of several patches looks like: stripes, teeth or letters.
+/// What a marking of several stripes looks like, in metres.
 struct Group {
-    /// Patches this close belong together, metres.
+    /// Stripes this close belong together.
     gap: f64,
     /// Fewer are none.
-    patches: usize,
-    /// Smallest and largest long side, and short side, of them all together, metres.
-    long: (f64, f64),
-    short: (f64, f64),
+    stripes: usize,
+    /// Length and width of a stripe, smallest and largest.
+    stripe: [(f64, f64); 2],
+    /// Longer and shorter side of them all together.
+    all: [(f64, f64); 2],
 }
 
-/// `None` for what isn't a marking of its own.
+/// Stripes of a marking are parallel within this angle, radians.
+const PARALLEL: f64 = 0.2;
+
+/// `None` for what isn't found well enough yet to be of use on a map, and for lines, which have
+/// their own way.
 fn group(kind: Paint) -> Option<Group> {
-    let group = |gap, patches, long, short| Some(Group { gap, patches, long, short });
     match kind {
-        Paint::Nothing | Paint::Line => None,
-        Paint::Zebra => group(1.1, 3, (2.0, 40.0), (1.5, 8.0)),
-        Paint::Stop => group(0.6, 1, (1.8, 15.0), (0.2, 1.0)),
-        Paint::Yield => group(0.8, 3, (1.5, 15.0), (0.3, 1.5)),
-        Paint::Arrow => group(0.4, 1, (2.2, 8.0), (0.4, 2.5)),
-        Paint::Hatch => group(2.5, 3, (2.0, 200.0), (0.4, 12.0)),
-        Paint::Other => group(0.7, 2, (0.8, 12.0), (0.5, 5.0)),
+        Paint::Zebra => {
+            Some(Group { gap: 1.1, stripes: 4, stripe: [(1.2, 8.0), (0.25, 3.0)], all: [(2.5, 40.0), (1.5, 8.0)] })
+        }
+        Paint::Hatch => {
+            Some(Group { gap: 2.6, stripes: 3, stripe: [(0.8, 12.0), (0.15, 1.3)], all: [(2.5, 200.0), (0.6, 12.0)] })
+        }
+        _ => None,
     }
 }
 
-/// Lines go on over a gap of this length, metres, if nobody has seen what is there, and if they
-/// point at each other within this distance.
-const UNSEEN: f64 = 9.0;
-const ASIDE: f64 = 0.35;
-/// Two lines side by side are at least this wide together, metres.
-const DOUBLE: f64 = 0.33;
 /// Blue in paint against blue in the road around, below which it is yellow.
-const YELLOW: f32 = 0.82;
+pub const YELLOW: f32 = 0.82;
+
+/// Share of blue in a colour, against red and green.
+pub fn blue(p: [u8; 3]) -> f32 {
+    f32::from(p[2]) / (f32::from(p[0]) + f32::from(p[1])).max(1.0)
+}
+
+/// The same for the road without its paint: the light has a colour as well.
+pub fn road_blue(view: &View, paint: &[Paint]) -> f32 {
+    let columns = COLUMNS / COARSE;
+    let fine = |cell: usize| cell / columns * COARSE * COLUMNS + cell % columns * COARSE;
+    let empty = (0..paint.len()).filter(|&cell| paint[cell] == Paint::Nothing && view.seen[fine(cell)]);
+    let (sum, count) = empty.fold((0.0, 0.0f32), |s, cell| (s.0 + blue(view.pixels[fine(cell)]), s.1 + 1.0));
+    (sum / count.max(1.0)).max(0.01)
+}
 
 type Point = [f64; 2];
 
-/// A road marking on the map.
+/// What a shape on the map stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// One piece of paint as it is on the road, whatever it means.
+    Paint,
+    /// A whole line, crossing or hatched area, made out from pieces of paint.
+    Marking,
+}
+
+/// Paint or a road marking on the map.
 pub struct Marking {
+    pub layer: Layer,
     pub kind: Paint,
     /// Latitude and longitude: the middle of a line, or the outline of anything else.
     pub points: Vec<(f64, f64)>,
     /// Metres. Of a line or of all else together.
     pub width: f64,
     pub length: f64,
+    /// Of a line.
+    pub pattern: Option<Pattern>,
+    pub double: bool,
     pub yellow: bool,
     /// Share of the views that agree.
     pub score: f32,
@@ -74,12 +98,6 @@ pub struct Marking {
     pub patches: usize,
     /// When the car was there, seconds of video.
     pub time: f64,
-}
-
-impl Marking {
-    pub fn is_double(&self) -> bool {
-        self.kind == Paint::Line && self.width >= DOUBLE
-    }
 }
 
 /// What the views say about each cell of a square of the map.
@@ -116,15 +134,8 @@ impl Sheet {
     }
 
     fn add(&mut self, view: &View, paint: &[Paint], camera: Point, heading: f64, time: f64) {
-        let blue = |p: [u8; 3]| f32::from(p[2]) / (f32::from(p[0]) + f32::from(p[1])).max(1.0);
         let columns = COLUMNS / COARSE;
-        let fine = |cell: usize| cell / columns * COARSE * COLUMNS + cell % columns * COARSE;
-        let (mut sum, mut count) = (0.0, 0.0f32);
-        for (cell, _) in paint.iter().enumerate().filter(|(c, p)| **p == Paint::Nothing && view.seen[fine(*c)]) {
-            sum += blue(view.pixels[fine(cell)]);
-            count += 1.0;
-        }
-        let road = (sum / count.max(1.0)).max(0.01);
+        let road = road_blue(view, paint);
 
         let (sin, cos) = heading.sin_cos();
         let range = |k: usize| {
@@ -207,6 +218,57 @@ impl Sheet {
         rows.flat_map(move |y| (x.saturating_sub(1)..(x + 2).min(width)).map(move |x| y * width + x))
     }
 
+    /// The border of a patch, along the edges of its cells.
+    fn outline(&self, cells: &[usize]) -> Vec<Point> {
+        let inside: std::collections::HashSet<usize> = cells.iter().copied().collect();
+        let width = self.size[0];
+        // Corners are numbered like cells, with one more per row. The patch is to the left.
+        let corner = |x: usize, y: usize| y * (width + 1) + x;
+        let mut edges: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        for &cell in cells {
+            let (x, y) = (cell % width, cell / width);
+            let is_in = |dx: isize, dy: isize| {
+                let (nx, ny) = (x as isize + dx, y as isize + dy);
+                nx >= 0 && ny >= 0 && (nx as usize) < width && inside.contains(&(ny as usize * width + nx as usize))
+            };
+            let mut edge = |from: usize, to: usize| edges.entry(from).or_default().push(to);
+            if !is_in(0, -1) {
+                edge(corner(x, y), corner(x + 1, y));
+            }
+            if !is_in(1, 0) {
+                edge(corner(x + 1, y), corner(x + 1, y + 1));
+            }
+            if !is_in(0, 1) {
+                edge(corner(x + 1, y + 1), corner(x, y + 1));
+            }
+            if !is_in(-1, 0) {
+                edge(corner(x, y + 1), corner(x, y));
+            }
+        }
+        // The first corner is on the outside. Where cells only touch at a corner there are two
+        // ways on: the one that turns most to the right stays around the whole patch.
+        let Some(&start) = edges.keys().next() else { return Vec::new() };
+        let place = |c: usize| [(c % (width + 1)) as f64, (c / (width + 1)) as f64];
+        let mut ring = vec![start];
+        let mut heading = [1.0, 0.0];
+        let mut at = start;
+        while let Some(ways) = edges.get_mut(&at).filter(|ways| !ways.is_empty()) {
+            let turn = |to: usize| {
+                let (a, b) = (place(at), place(to));
+                heading[0] * (b[1] - a[1]) - heading[1] * (b[0] - a[0])
+            };
+            let next = (0..ways.len()).min_by(|&i, &k| turn(ways[i]).total_cmp(&turn(ways[k]))).expect("not empty");
+            let to = ways.swap_remove(next);
+            heading = [place(to)[0] - place(at)[0], place(to)[1] - place(at)[1]];
+            at = to;
+            if at == start {
+                break;
+            }
+            ring.push(at);
+        }
+        ring.into_iter().map(|c| [0, 1].map(|k| self.corner[k] + place(c)[k] * CELL)).collect()
+    }
+
     /// Patches in groups, with less than `gap` metres from one to the next.
     fn neighbours(&self, mut patches: Vec<Vec<usize>>, gap: f64) -> Vec<Vec<Vec<usize>>> {
         let mut groups = Vec::new();
@@ -231,107 +293,6 @@ impl Sheet {
         }
         groups
     }
-
-    /// Lines with their middles, in one piece where only the view between them is missing.
-    fn joined(&self, patches: Vec<Vec<usize>>) -> Vec<(Vec<usize>, Vec<Point>)> {
-        let mut lines: Vec<_> =
-            patches.into_iter().map(|patch| (self.spine(&patch), patch)).map(|(s, p)| (p, s)).collect();
-        // Dirt has no direction.
-        let long = |line: &(Vec<usize>, Vec<Point>)| length(&line.1) >= 2.0;
-        loop {
-            let mut best: Option<(f64, usize, usize, bool, bool)> = None;
-            for a in (0..lines.len()).filter(|&i| long(&lines[i])) {
-                for b in (a + 1..lines.len()).filter(|&i| long(&lines[i])) {
-                    for (flip_a, flip_b) in [(false, false), (false, true), (true, false), (true, true)] {
-                        // Does the end of one lead to the start of the other?
-                        let (end, before) = tip(&lines[a].1, !flip_a);
-                        let (start, after) = tip(&lines[b].1, flip_b);
-                        let gap = (start[0] - end[0]).hypot(start[1] - end[1]);
-                        let nearest = best.map_or(UNSEEN, |b| b.0);
-                        if gap < nearest
-                            && ahead(before, end, start) < ASIDE
-                            && ahead(after, start, end) < ASIDE
-                            && self.is_unseen(end, start)
-                        {
-                            best = Some((gap, a, b, flip_a, flip_b));
-                        }
-                    }
-                }
-            }
-            let Some((_, a, b, flip_a, flip_b)) = best else { return lines };
-            let (cells, mut points) = lines.swap_remove(b);
-            let (all, line) = &mut lines[a];
-            if flip_a {
-                line.reverse();
-            }
-            if flip_b {
-                points.reverse();
-            }
-            line.extend(points);
-            all.extend(cells);
-        }
-    }
-
-    /// Whether hardly anything between two places was in view.
-    fn is_unseen(&self, a: Point, b: Point) -> bool {
-        let steps = ((b[0] - a[0]).hypot(b[1] - a[1]) / CELL) as usize + 1;
-        let seen = (0..=steps).filter(|&i| {
-            let at = [0, 1].map(|k| a[k] + (b[k] - a[k]) * i as f64 / steps as f64);
-            let [x, y] = [0, 1].map(|k| ((at[k] - self.corner[k]) / CELL) as usize);
-            x < self.size[0] && y < self.size[1] && self.seen[y * self.size[0] + x] > 0.0
-        });
-        // Ends are ragged by some cells.
-        seen.count() <= 10 + steps / 10
-    }
-
-    /// The middle of a long thin patch, from end to end.
-    fn spine(&self, patch: &[usize]) -> Vec<Point> {
-        let inside: std::collections::HashSet<usize> = patch.iter().copied().collect();
-        // Steps from a cell to all others. The farthest from anywhere is an end.
-        let steps = |from: usize| {
-            let mut steps = std::collections::HashMap::from([(from, 0usize)]);
-            let mut queue = VecDeque::from([from]);
-            let mut last = from;
-            while let Some(cell) = queue.pop_front() {
-                last = cell;
-                let count = steps[&cell] + 1;
-                for near in self.around(cell).filter(|near| inside.contains(near)) {
-                    steps.entry(near).or_insert_with(|| {
-                        queue.push_back(near);
-                        count
-                    });
-                }
-            }
-            (last, steps)
-        };
-        let (end, _) = steps(patch[0]);
-        let (_, steps) = steps(end);
-        // The middle of all cells equally far from the end, half a metre at a time.
-        const BIN: usize = 5;
-        let bins = steps.values().max().map_or(0, |most| most / BIN) + 1;
-        let mut sums = vec![([0.0; 2], 0.0); bins];
-        for (cell, step) in &steps {
-            let ([east, north], sum) = (self.centre(*cell), &mut sums[step / BIN]);
-            sum.0 = [sum.0[0] + east, sum.0[1] + north];
-            sum.1 += 1.0;
-        }
-        sums.iter().filter(|(_, count)| *count > 0.0).map(|(sum, count)| sum.map(|v| v / count)).collect()
-    }
-}
-
-/// The last (or first) point of a line and one two metres before it, to tell where it points.
-fn tip(points: &[Point], last: bool) -> (Point, Point) {
-    let at = |i: usize| if last { points[points.len() - 1 - i] } else { points[i] };
-    let back = (0..points.len()).find(|&i| (at(i)[0] - at(0)[0]).hypot(at(i)[1] - at(0)[1]) >= 2.0);
-    (at(0), at(back.unwrap_or(points.len() - 1)))
-}
-
-/// How far beside a target a line passes that comes from `before` over `end`, metres.
-fn ahead(before: Point, end: Point, target: Point) -> f64 {
-    let (dx, dy) = (end[0] - before[0], end[1] - before[1]);
-    let (tx, ty) = (target[0] - end[0], target[1] - end[1]);
-    let norm = dx.hypot(dy).max(1e-9);
-    if dx * tx + dy * ty <= 0.0 { f64::MAX } else { (dx * ty - dy * tx).abs() / norm }
 }
 
 /// Metres from a point to a straight line between two others.
@@ -341,12 +302,8 @@ pub fn segment(p: Point, a: Point, b: Point) -> f64 {
     (p[0] - a[0] - part * dx).hypot(p[1] - a[1] - part * dy)
 }
 
-fn length(points: &[Point]) -> f64 {
-    points.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
-}
-
 /// Leaves out points that hardly bend a line (Douglas-Peucker).
-fn simplify(points: &[Point], tolerance: f64) -> Vec<Point> {
+pub fn simplify(points: &[Point], tolerance: f64) -> Vec<Point> {
     let (Some(a), Some(b)) = (points.first(), points.last()) else { return Vec::new() };
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let norm = dx.hypot(dy).max(1e-9);
@@ -362,6 +319,20 @@ fn simplify(points: &[Point], tolerance: f64) -> Vec<Point> {
         None if points.len() > 1 => vec![*a, *b],
         None => vec![*a],
     }
+}
+
+/// The same for a closed outline.
+fn simplify_ring(ring: &[Point], tolerance: f64) -> Vec<Point> {
+    let far = |p: &Point| (p[0] - ring[0][0]).hypot(p[1] - ring[0][1]);
+    let Some(split) = (0..ring.len()).max_by(|&a, &b| far(&ring[a]).total_cmp(&far(&ring[b]))) else {
+        return Vec::new();
+    };
+    let mut there = simplify(&ring[..=split], tolerance);
+    let back: Vec<_> = ring[split..].iter().chain([&ring[0]]).copied().collect();
+    there.pop();
+    there.extend(simplify(&back, tolerance));
+    there.pop();
+    there
 }
 
 /// Outline of the smallest convex area around points, counterclockwise.
@@ -388,21 +359,51 @@ fn hull(mut points: Vec<Point>) -> Vec<Point> {
     outline
 }
 
-/// Longer and shorter side of the box along the main direction of points.
-fn sides(points: &[Point]) -> [f64; 2] {
+/// The smallest box around points.
+struct Around {
+    corners: [Point; 4],
+    long: f64,
+    short: f64,
+    /// Of its longer side, 0 to π.
+    direction: f64,
+}
+
+fn around(points: &[Point]) -> Around {
     let outline = hull(points.to_vec());
-    let spans = (0..outline.len()).map(|i| {
+    let boxes = (0..outline.len()).map(|i| {
         let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
         let norm = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
         let (ux, uy) = ((b[0] - a[0]) / norm, (b[1] - a[1]) / norm);
+        // From half a cell before the first to half a cell behind the last.
         let span = |x: f64, y: f64| {
             let along = outline.iter().map(|p| p[0] * x + p[1] * y);
-            along.clone().fold(f64::MIN, f64::max) - along.fold(f64::MAX, f64::min)
+            (along.clone().fold(f64::MAX, f64::min) - CELL / 2.0, along.fold(f64::MIN, f64::max) + CELL / 2.0)
         };
-        [span(ux, uy), span(-uy, ux)]
+        let ((u0, u1), (v0, v1)) = (span(ux, uy), span(-uy, ux));
+        let corner = |u: f64, v: f64| [u * ux - v * uy, u * uy + v * ux];
+        let (length, width) = (u1 - u0, v1 - v0);
+        let direction = if length >= width { uy.atan2(ux) } else { ux.atan2(-uy) };
+        Around {
+            corners: [corner(u0, v0), corner(u1, v0), corner(u1, v1), corner(u0, v1)],
+            long: length.max(width),
+            short: length.min(width),
+            direction: direction.rem_euclid(std::f64::consts::PI),
+        }
     });
-    let best = spans.min_by(|a, b| (a[0] * a[1]).total_cmp(&(b[0] * b[1]))).unwrap_or([0.0; 2]);
-    [best[0].max(best[1]) + CELL, best[0].min(best[1]) + CELL]
+    let smallest = boxes.min_by(|a, b| (a.long * a.short).total_cmp(&(b.long * b.short)));
+    smallest.unwrap_or(Around { corners: [[0.0; 2]; 4], long: 0.0, short: 0.0, direction: 0.0 })
+}
+
+/// Whether directions without front and back are about the same.
+fn are_parallel(directions: &[f64]) -> bool {
+    // Doubled angles turn opposite ends into one.
+    let (sin, cos) = directions.iter().fold((0.0, 0.0), |s, d| (s.0 + (2.0 * d).sin(), s.1 + (2.0 * d).cos()));
+    let mean = sin.atan2(cos);
+    let mut off: Vec<_> =
+        directions.iter().map(|d| (((2.0 * d - mean).sin()).atan2((2.0 * d - mean).cos()) / 2.0).abs()).collect();
+    off.sort_by(f64::total_cmp);
+    // One of them may be ragged.
+    off.get(off.len() * 3 / 4).is_some_and(|off| *off <= PARALLEL)
 }
 
 /// All markings along a drive. `wanted` tells by the time in seconds which frames to use.
@@ -429,6 +430,8 @@ pub fn markings(path: &Path, reader: &Reader, poses: &[Pose], wanted: impl Fn(f6
     }
 
     let device = Device::flex();
+    let used: Vec<_> = poses.iter().filter(|p| wanted(p.time)).copied().collect();
+    let mut lanes = Lanes::new(ground, &used);
     let mut found = Vec::new();
     let mut sheets = sections.into_iter();
     let mut section = sheets.next().unwrap_or_default();
@@ -446,54 +449,95 @@ pub fn markings(path: &Path, reader: &Reader, poses: &[Pose], wanted: impl Fn(f6
         if let Some(pose) = by_time(&section, ms) {
             let view = View::new(&image);
             let paint = reader.read(&view, &device);
-            sheet.add(&view, &paint, place(&pose), pose.heading_deg.to_radians(), time);
+            let heading = pose.heading_deg.to_radians();
+            sheet.add(&view, &paint, place(&pose), heading, time);
+            lanes.add(&view, &paint, place(&pose), heading, ms);
         }
         Ok(())
     })?;
     found.extend(shapes(&sheet, ground));
+    found.extend(lanes.lines().into_iter().map(|line| Marking {
+        layer: Layer::Marking,
+        kind: Paint::Line,
+        points: line.points,
+        width: line.width,
+        length: line.length,
+        pattern: Some(line.pattern),
+        double: line.double,
+        yellow: line.yellow,
+        score: line.score as f32,
+        patches: 1,
+        time: line.time,
+    }));
     Ok(found)
 }
 
 fn shapes(sheet: &Sheet, ground: LocalFrame) -> Vec<Marking> {
     let kinds = sheet.settle();
     let mut found = Vec::new();
-    let marking = |kind: Paint, cells: &[usize], points: Vec<Point>, [length, width]: [f64; 2], patches: usize| {
+    let areas = sheet.patches(&kinds);
+    // All paint first, whether anybody knows what it is or not.
+    for (kind, cells) in areas.iter().filter(|(_, cells)| cells.len() as f64 * CELL * CELL >= SMALLEST) {
+        let size = around(&cells.iter().map(|&c| sheet.centre(c)).collect::<Vec<_>>());
         let votes = cells.iter().map(|&c| sheet.paint[c].iter().sum::<f32>()).sum::<f32>();
-        Marking {
-            kind,
-            points: points.into_iter().map(|p| ground.to_global(p)).collect(),
-            width,
-            length,
+        found.push(Marking {
+            layer: Layer::Paint,
+            kind: *kind,
+            points: simplify_ring(&sheet.outline(cells), 0.1).into_iter().map(|p| ground.to_global(p)).collect(),
+            width: size.short,
+            length: size.long,
+            pattern: None,
+            double: false,
             yellow: cells.iter().map(|&c| sheet.blue[c]).sum::<f32>() / votes < YELLOW,
             score: votes / cells.iter().map(|&c| sheet.seen[c]).sum::<f32>(),
-            patches,
+            patches: 1,
             time: f64::from(sheet.time[cells[cells.len() / 2]]),
-        }
-    };
-    let (lines, areas): (Vec<_>, Vec<_>) =
-        sheet.patches(&kinds).into_iter().partition(|(kind, _)| *kind == Paint::Line);
-    for (patch, spine) in sheet.joined(lines.into_iter().map(|(_, patch)| patch).collect()) {
-        let kind = Paint::Line;
-        let long = length(&spine) + 5.0 * CELL;
-        if long >= SHORTEST && spine.len() > 1 {
-            // Without the gaps, which have no cells.
-            let covered = patch.len() as f64 * CELL * CELL;
-            let painted = spine.windows(2).map(length).filter(|step| *step < 1.5).sum::<f64>() + 5.0 * CELL;
-            let width = covered / painted;
-            found.push(marking(kind, &patch, simplify(&spine, 0.05), [long, width], 1));
-        }
+        });
     }
     for kind in Paint::ALL {
         let Some(group) = group(kind) else { continue };
-        let large = |(k, patch): &&(Paint, Vec<usize>)| *k == kind && patch.len() as f64 * CELL * CELL >= SMALLEST;
-        for patches in sheet.neighbours(areas.iter().filter(large).map(|(_, p)| p.clone()).collect(), group.gap) {
-            let cells = patches.concat();
-            let points: Vec<_> = cells.iter().map(|&c| sheet.centre(c)).collect();
-            let [long, short] = sides(&points);
-            let fits = |v: f64, (least, most): (f64, f64)| (least..=most).contains(&v);
-            if patches.len() >= group.patches && fits(long, group.long) && fits(short, group.short) {
-                found.push(marking(kind, &cells, simplify(&hull(points), 0.1), [long, short], patches.len()));
+        let fits = |[long, short]: [f64; 2], limits: [(f64, f64); 2]| {
+            (limits[0].0..=limits[0].1).contains(&long) && (limits[1].0..=limits[1].1).contains(&short)
+        };
+        let box_of = |cells: &[usize]| around(&cells.iter().map(|&c| sheet.centre(c)).collect::<Vec<_>>());
+        let is_stripe = |(k, patch): &&(Paint, Vec<usize>)| {
+            let stripe = box_of(patch);
+            *k == kind
+                && patch.len() as f64 * CELL * CELL >= SMALLEST
+                && fits([stripe.long, stripe.short], group.stripe)
+        };
+        let stripes = areas.iter().filter(is_stripe).map(|(_, p)| p.clone()).collect();
+        for stripes in sheet.neighbours(stripes, group.gap) {
+            let directions: Vec<_> = stripes.iter().map(|s| box_of(s).direction).collect();
+            let cells = stripes.concat();
+            let all = box_of(&cells);
+            // Stripes that touch are one patch. A stripe and a gap are about a metre.
+            let count: usize = match kind {
+                Paint::Zebra => stripes.iter().map(|s| ((box_of(s).short + 0.4).round() as usize).max(1)).sum(),
+                _ => stripes.len(),
+            };
+            if count < group.stripes || !are_parallel(&directions) || !fits([all.long, all.short], group.all) {
+                continue;
             }
+            // Crossings are rectangles. Hatched areas have any shape.
+            let outline = match kind {
+                Paint::Zebra => all.corners.to_vec(),
+                _ => simplify(&hull(cells.iter().map(|&c| sheet.centre(c)).collect()), 0.1),
+            };
+            let votes = cells.iter().map(|&c| sheet.paint[c].iter().sum::<f32>()).sum::<f32>();
+            found.push(Marking {
+                layer: Layer::Marking,
+                kind,
+                points: outline.into_iter().map(|p| ground.to_global(p)).collect(),
+                width: all.short,
+                length: all.long,
+                pattern: None,
+                double: false,
+                yellow: cells.iter().map(|&c| sheet.blue[c]).sum::<f32>() / votes < YELLOW,
+                score: votes / cells.iter().map(|&c| sheet.seen[c]).sum::<f32>(),
+                patches: count,
+                time: f64::from(sheet.time[cells[cells.len() / 2]]),
+            });
         }
     }
     found
@@ -516,68 +560,62 @@ mod tests {
     }
 
     #[test]
-    fn joins_a_line_over_views_and_counts_stripes() {
+    fn stripes_make_a_crossing_and_shadows_do_not() {
         let ground = LocalFrame::new(46.0, 9.0);
         let heading: f64 = 0.6;
-        let (sin, cos) = heading.sin_cos();
         // The car goes 16 m between two views.
-        let places = [[0.0, 0.0], [16.0 * sin, 16.0 * cos]];
-        let mut sheet = Sheet::new(&places);
-        for (i, camera) in places.into_iter().enumerate() {
-            let ahead = i as f64 * 16.0;
-            let (view, paint) = look(|right, forward| {
-                let along = forward + ahead;
-                let stripe = (30.0..34.0).contains(&along) && right.abs() < 2.5 && right.rem_euclid(1.0) < 0.5;
-                let dirt = (right + 4.0).abs() < 0.3 && (along - 12.0).abs() < 0.3;
-                if dirt {
-                    Paint::Stop
-                } else if (right - 3.0).abs() < 0.1 {
-                    Paint::Line
-                } else if stripe {
-                    Paint::Zebra
-                } else {
-                    Paint::Nothing
-                }
-            });
-            sheet.add(&view, &paint, camera, heading, 1.0);
-        }
-        let found = shapes(&sheet, ground);
-        let lines: Vec<_> = found.iter().filter(|m| m.kind == Paint::Line).collect();
-        assert_eq!(lines.len(), 1);
-        assert!((lines[0].length - 35.2).abs() < 1.0, "{}", lines[0].length);
-        assert!(!lines[0].is_double() && lines[0].points.len() <= 4);
-        for &(latitude, longitude) in &lines[0].points {
-            let [east, north] = ground.to_local(latitude, longitude);
-            assert!((east * cos - north * sin - 3.0).abs() < 0.1, "off the line");
-        }
-        let crossings: Vec<_> = found.iter().filter(|m| m.kind == Paint::Zebra).collect();
-        assert_eq!(crossings.len(), 1);
-        assert_eq!(crossings[0].patches, 5);
-        // Dirt of the size of a hand is not a stop line.
-        assert_eq!(found.len(), 2);
-        assert!((crossings[0].width - 4.0).abs() < 0.4 && (crossings[0].length - 4.7).abs() < 0.5);
-    }
-
-    #[test]
-    fn joins_lines_only_where_nobody_looked() {
-        let ground = LocalFrame::new(46.0, 9.0);
-        // Views reach 19 m, so 24 m from one to the next leaves a gap of 5 m.
-        let places = [[0.0, 0.0], [0.0, 24.0]];
-        let map = |painted: &dyn Fn(f64) -> bool| {
+        let places = [[0.0, 0.0], [16.0 * heading.sin(), 16.0 * heading.cos()]];
+        let map = |painted: &dyn Fn(f64, f64) -> Paint| {
             let mut sheet = Sheet::new(&places);
-            for camera in places {
-                let on = |right: f64, along: f64| (right - 1.0).abs() < 0.1 && painted(along);
-                let (view, paint) =
-                    look(|right, forward| if on(right, forward + camera[1]) { Paint::Line } else { Paint::Nothing });
-                sheet.add(&view, &paint, camera, 0.0, 1.0);
+            for (i, camera) in places.into_iter().enumerate() {
+                let (view, paint) = look(|right, forward| painted(right, forward + i as f64 * 16.0));
+                sheet.add(&view, &paint, camera, heading, 1.0);
             }
             shapes(&sheet, ground)
         };
-        let solid = map(&|_| true);
-        assert_eq!(solid.len(), 1);
-        assert!((solid[0].length - 43.2).abs() < 1.0 && solid[0].width < 0.3, "{} m", solid[0].length);
-        // Dashes of 3 m have gaps that everybody can see.
-        assert!(map(&|along| along.rem_euclid(7.5) < 3.0).len() >= 5);
+        let found = map(&|right, along| {
+            let stripe = (30.0..34.0).contains(&along) && right.abs() < 2.5 && right.rem_euclid(1.0) < 0.5;
+            if stripe { Paint::Zebra } else { Paint::Nothing }
+        });
+        // Each stripe as it is, and the crossing that they make.
+        let (paint, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|m| m.layer == Layer::Paint);
+        assert_eq!(paint.len(), 5);
+        for piece in &paint {
+            let (long, wide, points) = (piece.length, piece.width, piece.points.len());
+            // The grid is askew to the road, so it adds up to a cell to either side.
+            let fits = (3.8..4.6).contains(&long) && (0.45..0.95).contains(&wide) && points < 24;
+            assert!(fits, "{long:.2} by {wide:.2} m, {points} points");
+        }
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].patches, found[0].points.len()), (5, 4));
+        assert!((found[0].width - 4.0).abs() < 0.4 && (found[0].length - 4.7).abs() < 0.5);
+        // As many blots, but each lies another way.
+        let blots = map(&|right, along| {
+            let near = |k: i32| {
+                let (x, z) = (right - f64::from(k) * 1.2, along - 32.0);
+                let turn = f64::from(k) * 0.7;
+                (x * turn.cos() - z * turn.sin()).abs() < 0.2 && (x * turn.sin() + z * turn.cos()).abs() < 0.8
+            };
+            if (-2..=2).any(near) { Paint::Zebra } else { Paint::Nothing }
+        });
+        // They are paint, but no crossing.
+        assert!(blots.len() == 5 && blots.iter().all(|m| m.layer == Layer::Paint), "{}", blots.len());
+    }
+
+    #[test]
+    fn outlines_keep_the_shape() {
+        let sheet = Sheet::new(&[[0.0, 0.0]]);
+        // An L of 10 by 10 cells, 3 wide, and a cell that touches it at a corner only.
+        let at = |x: usize, y: usize| (100 + y) * sheet.size[0] + 100 + x;
+        let mut cells: Vec<_> =
+            (0..10).flat_map(|y| (0..if y < 3 { 10 } else { 3 }).map(move |x| (x, y))).map(|(x, y)| at(x, y)).collect();
+        cells.push(at(3, 10));
+        let ring = simplify_ring(&sheet.outline(&cells), 0.01);
+        let area = (0..ring.len()).map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            (a[0] * b[1] - a[1] * b[0]) / 2.0
+        });
+        assert!((area.sum::<f64>() - 0.52).abs() < 1e-6, "{ring:?}");
     }
 
     #[test]
