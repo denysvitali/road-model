@@ -13,6 +13,8 @@ Everything about a drive is in one folder, for example `data/drive1`:
 | `reviewed.json` | Which of these are signs, in the format of the labels without `stretches`. The class is the kind of sign or just `sign`, `none` for a look-alike or the back of a sign, or `unsure` |
 | `paint.json`, `paint-reviewed.json` | The same for [road markings](markings.md): test views, and reviewed ones to learn from |
 
+The labels of the second drive are in the repo. They need its video, which is private.
+
 1. `train MODEL DRIVE...` pastes [sign graphics](../assets/signs), made-up signs and direction boards into the frames. `--preview FOLDER` shows such pictures.
 2. `detect --boxes` runs the model over the drives.
 3. Review the finds outside the test stretches. Motion alone can't decide this: reflectors and trees stand still too.

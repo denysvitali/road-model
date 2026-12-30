@@ -1,7 +1,15 @@
 /target
 # Private: footage, frames and anything located from them (see CLAUDE.md)
-/data
+/data/*
 *.mp4
 *.geojson
 *.gpkg
 .env
+# The labels of the second drive are public. They hold pixels and times, no places.
+!/data/drive2/
+/data/drive2/*
+!/data/drive2/labels.json
+!/data/drive2/reviewed.json
+!/data/drive2/boxes.json
+!/data/drive2/paint.json
+!/data/drive2/paint-reviewed.json
