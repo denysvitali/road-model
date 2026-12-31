@@ -1,21 +1,17 @@
 //! Finds road markings in the view from above: what is painted at each place.
 
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use burn::module::Module;
 use burn::nn::conv::{Conv2d, Conv2dConfig};
 use burn::store::ModuleRecord;
-use burn::tensor::activation::log_softmax;
 use burn::tensor::{Device, Tensor, TensorData};
 
 use serde::Deserialize;
 
 use crate::ground::{COLUMNS, ROWS, View};
 use crate::model::{Block, double, normal};
-use crate::roadwork::{Crew, HIGH, Scene, WIDE};
-use crate::train::{Learner, optimise};
 
 /// What can be at a place on the road.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -68,8 +64,6 @@ impl Paint {
 
 /// Cells of the view per cell of the answer, each way.
 pub const COARSE: usize = 2;
-/// Weight of a painted place against an empty one. There are far fewer.
-const PAINTED: f32 = 5.0;
 
 #[derive(Module, Debug)]
 pub struct Reader {
@@ -133,67 +127,7 @@ impl Reader {
     }
 }
 
-pub struct Batch {
-    size: usize,
-    pixels: Vec<f32>,
-    /// Weight of the right answer at each place, 0 elsewhere.
-    truth: Vec<f32>,
-    total: f32,
-}
-
-impl Batch {
-    fn new(scenes: &[Scene]) -> Self {
-        const CELLS: usize = HIGH / COARSE * (WIDE / COARSE);
-        let kinds = Paint::ALL.len();
-        let mut batch = Self {
-            size: scenes.len(),
-            pixels: Vec::with_capacity(scenes.len() * 3 * HIGH * WIDE),
-            truth: vec![0.0; scenes.len() * kinds * CELLS],
-            total: 0.0,
-        };
-        for (i, scene) in scenes.iter().enumerate() {
-            for channel in 0..3 {
-                batch.pixels.extend(scene.pixels.iter().map(|p| normal(p[channel])));
-            }
-            for cell in 0..CELLS {
-                let (row, column) = (cell / (WIDE / COARSE) * COARSE, cell % (WIDE / COARSE) * COARSE);
-                let here = [0, 1, WIDE, WIDE + 1].map(|d| scene.paint[row * WIDE + column + d]);
-                if here.contains(&None) {
-                    continue;
-                }
-                // Thin lines fill just a part of a cell.
-                let painted = here.iter().flatten().filter(|p| **p != Paint::Nothing);
-                let (kind, weight) = match (painted.clone().next(), painted.count()) {
-                    (Some(kind), 2..) => (*kind, PAINTED),
-                    (Some(_), _) => continue,
-                    (None, _) => (Paint::Nothing, 1.0),
-                };
-                batch.truth[(i * kinds + kind as usize) * CELLS + cell] = weight;
-                batch.total += weight;
-            }
-        }
-        batch
-    }
-}
-
-impl Learner for Reader {
-    type Batch = Batch;
-    const BATCH: usize = 16;
-
-    fn loss(&self, batch: Batch, device: &Device) -> Tensor<1> {
-        let input = TensorData::new(batch.pixels, [batch.size, 3, HIGH, WIDE]);
-        let truth = TensorData::new(batch.truth, [batch.size, Paint::ALL.len(), HIGH / COARSE, WIDE / COARSE]);
-        let output = log_softmax(self.forward(Tensor::from_data(input, device)), 1);
-        (output * Tensor::from_data(truth, device)).sum() / -batch.total.max(1.0)
-    }
-}
-
-pub fn train(mut crew: Crew, start: Option<&Path>, output: &Path, time: Duration, learning_rate: f64) -> Result<()> {
-    let device = Device::flex().autodiff();
-    let model = match start {
-        Some(path) => Reader::load(path, &device)?,
-        None => Reader::new(&device),
-    };
-    let next = move |size| Batch::new(&(0..size).map(|_| crew.scene()).collect::<Vec<_>>());
-    optimise(model, next, output, time, learning_rate)
-}
+#[cfg(not(target_arch = "wasm32"))]
+mod training;
+#[cfg(not(target_arch = "wasm32"))]
+pub use training::train;

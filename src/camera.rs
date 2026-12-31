@@ -4,6 +4,9 @@
 
 use anyhow::{Result, ensure};
 
+/// Pixel box: left, top, width, height.
+pub type PixelBox = [f64; 4];
+
 pub const SIZE: (u32, u32) = (1280, 960);
 
 /// Below this row there is only the road and the car's own bonnet.

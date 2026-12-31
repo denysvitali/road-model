@@ -5287,12 +5287,14 @@ dependencies = [
  "burn",
  "clap",
  "fastrand",
+ "getrandom 0.4.4",
  "image",
  "openh264",
  "osmpbf",
  "resvg",
  "serde",
  "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

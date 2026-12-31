@@ -40,8 +40,7 @@ impl Source {
     }
 }
 
-/// Pixel box: left, top, width, height.
-pub type PixelBox = [f64; 4];
+pub use crate::camera::PixelBox;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Located {

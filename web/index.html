@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#101519" />
+  <title>Frame explorer · road-model</title>
+  <link rel="stylesheet" href="./style.css" />
+  <header>
+    <nav>
+      <svg
+        width="30"
+        height="30"
+        viewBox="0 0 30 30"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="3"
+        aria-hidden="true"
+      >
+        <path d="M3 26 10 4M27 26 20 4M15 26v-7m0-4v-5m0-3V4" />
+      </svg>
+      <b>road-model</b><span>Frame explorer</span>
+      <a href="https://github.com/denysvitali/road-model">GitHub ↗</a>
+    </nav>
+  </header>
+  <main>
+    <div class="title">
+      <div>
+        <small id="counter"></small>
+        <h1 id="name"></h1>
+      </div>
+      <div class="arrows">
+        <button id="prev" aria-label="Previous frame">
+          <svg width="20" height="20" viewBox="0 0 20 20"><path d="M17 10H3m6-6-6 6 6 6" /></svg></button
+        ><button id="next" aria-label="Next frame">
+          <svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 10h14m-6-6 6 6-6 6" /></svg>
+        </button>
+      </div>
+    </div>
+    <div class="workspace">
+      <section aria-label="Frame comparison">
+        <div id="stage">
+          <img id="source" alt="" />
+          <canvas width="1280" height="960" id="overlay"></canvas>
+          <span id="divider" hidden>‹ ›</span>
+          <input
+            id="wipe"
+            hidden
+            type="range"
+            min="0"
+            max="100"
+            value="40"
+            aria-label="Drag to reveal original frame"
+          />
+        </div>
+        <div class="bar">
+          <div class="modes" aria-label="View">
+            <button data-mode="original">Original</button>
+            <button data-mode="split">Split</button>
+            <button data-mode="detections" aria-pressed="true">Detections</button>
+          </div>
+          <output id="status" aria-live="polite"></output>
+          <button id="retry" hidden>Retry</button>
+        </div>
+      </section>
+      <aside>
+        <div class="panel">
+          <label><input id="signs" type="checkbox" checked /> Traffic signs <span id="count"></span></label>
+          <label class="threshold" for="level">Min. sign confidence <output id="percent">90%</output></label>
+          <input type="range" min="10" max="100" value="90" id="level" />
+          <div id="results"></div>
+        </div>
+        <div class="panel">
+          <label><input id="paint" type="checkbox" checked /> Road markings</label>
+          <div id="legend"></div>
+        </div>
+        <p>
+          Inference runs on your device using Rust and WebAssembly. A single frame can show signs and paint.
+          Mapping lanes and locating signs require a video.
+        </p>
+      </aside>
+    </div>
+    <h2>Sample frames</h2>
+    <div id="gallery"></div>
+    <footer>
+      1280 × 960 px &nbsp; / &nbsp; Front camera &nbsp; / &nbsp;
+      <a href="https://github.com/denysvitali/road-model/blob/main/docs/training.md">About the models ↗</a>
+    </footer>
+  </main>
+  <script type="module" src="./app.js"></script>
+</html>
