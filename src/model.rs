@@ -25,13 +25,17 @@ pub struct Block {
 
 impl Block {
     pub fn new(from: usize, to: usize, kernel: usize, stride: usize, device: &Device) -> Self {
+        Self::with_groups(from, to, kernel, stride, 8, device)
+    }
+
+    pub fn with_groups(from: usize, to: usize, kernel: usize, stride: usize, groups: usize, device: &Device) -> Self {
         let pad = kernel / 2;
         let conv = Conv2dConfig::new([from, to], [kernel, kernel])
             .with_stride([stride, stride])
             .with_padding(PaddingConfig2d::Explicit(pad, pad, pad, pad))
             .with_bias(false)
             .init(device);
-        Self { conv, norm: GroupNormConfig::new(8, to).init(device) }
+        Self { conv, norm: GroupNormConfig::new(groups, to).init(device) }
     }
 
     pub fn forward(&self, x: Tensor<4>) -> Tensor<4> {

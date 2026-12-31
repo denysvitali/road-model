@@ -26,7 +26,7 @@ use crate::{art, camera, video};
 
 pub const LEARNING_RATE: f64 = 2e-3;
 /// Frames this close to a test stretch show the same signs, seconds.
-const MARGIN: f64 = 15.0;
+pub(crate) const MARGIN: f64 = 15.0;
 /// Score from which something nobody reviewed might be a sign.
 const SUSPICIOUS: f32 = 0.35;
 /// Score up to which it hardly ever is.
@@ -264,11 +264,27 @@ pub fn train(
 
 /// Makes a model better at the batches that `next` gives it, for some time.
 pub fn optimise<M: Learner>(
-    mut model: M,
-    mut next: impl FnMut(usize) -> M::Batch + Send + 'static,
+    model: M,
+    next: impl FnMut(usize) -> M::Batch + Send + 'static,
     output: &Path,
     time: Duration,
     learning_rate: f64,
+) -> Result<()> {
+    optimise_with(model, next, time, learning_rate, |model| {
+        model.into_record().save(output)?;
+        Ok(())
+    })?;
+    println!("saved {}", output.display());
+    Ok(())
+}
+
+/// Also supports saving a trainable head together with frozen feature extractors.
+pub fn optimise_with<M: Learner>(
+    mut model: M,
+    mut next: impl FnMut(usize) -> M::Batch + Send + 'static,
+    time: Duration,
+    learning_rate: f64,
+    save: impl Fn(M) -> Result<()>,
 ) -> Result<()> {
     let device = Device::flex().autodiff();
     println!("{} parameters", model.num_params());
@@ -323,10 +339,10 @@ pub fn optimise<M: Learner>(
         if report.elapsed() > REPORT {
             println!("{:4.0} s  step {steps:5}  loss {:.3}", begin.elapsed().as_secs_f64(), sum / summed as f32);
             (sum, summed, report) = (0.0, 0, Instant::now());
-            model.clone().into_record().save(output)?;
+            save(model.clone())?;
         }
     }
-    model.into_record().save(output)?;
-    println!("{steps} steps, saved {}", output.display());
+    save(model)?;
+    println!("{steps} steps");
     Ok(())
 }

@@ -1,4 +1,5 @@
 import { colors, outline, paintPath, projector, render } from "./world.js";
+import { displayMask, maskControls } from "./mask.js";
 const frames = [
   [514326, "Zebra crossing"],
   [361876, "Lane split"],
@@ -26,6 +27,7 @@ const $ = (id) => document.getElementById(id);
 const canvas = $("overlay"),
   ctx = canvas.getContext("2d");
 const cache = new Map();
+const masks = new Map();
 let index,
   worker,
   running = false,
@@ -44,6 +46,11 @@ const title = (kind) => {
 
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  canvas.style.background = mode === "world" || mode === "compare" ? "#101519" : "transparent";
+  if (mode === "mask") {
+    displayMask(ctx, masks.get(frames[index][0]));
+    return;
+  }
   $("results").replaceChildren();
   $("legend").replaceChildren();
   $("objects").replaceChildren();
@@ -51,7 +58,6 @@ function draw() {
   $("count").textContent = "–";
   $("percent").textContent = $("level").value + "%";
   const entry = cache.get(frames[index][0]);
-  canvas.style.background = mode === "world" || mode === "compare" ? "#101519" : "transparent";
   if (!entry) return;
   const { camera, markings, signs, structures } = entry.result;
   const project = projector(camera);
@@ -151,18 +157,25 @@ function draw() {
 // Keep at most one inference in flight. A quick sequence of clicks skips intermediate frames.
 function refresh() {
   const id = frames[index][0],
-    entry = cache.get(id);
+    mask = mode === "mask",
+    entry = (mask ? masks : cache).get(id);
   draw();
   $("retry").hidden = true;
   $("status").className = entry ? "" : "busy";
-  $("status").textContent = entry ? entry.ms + " ms · local" : cache.size ? "Detecting…" : "Loading models…";
+  $("status").textContent = entry
+    ? entry.ms + " ms · local"
+    : cache.size || masks.size
+      ? mask
+        ? "Segmenting…"
+        : "Detecting…"
+      : "Loading models…";
   if (entry || running) return;
   if (!worker) {
     worker = new Worker("./worker.js", { type: "module" });
     worker.onerror = fail;
     worker.onmessage = ({ data }) => {
       if (data.error) {
-        if (data.id === frames[index][0]) return fail();
+        if (data.id === frames[index][0] && data.mask === (mode === "mask")) return fail();
         running = false;
         return refresh();
       }
@@ -170,13 +183,13 @@ function refresh() {
         running = false;
         return refresh();
       }
-      cache.set(data.id, data);
+      (data.mask ? masks : cache).set(data.id, data);
       running = false;
       refresh();
     };
   }
   running = true;
-  worker.postMessage({ id, src: file(id) });
+  worker.postMessage({ id, src: file(id), mask });
 }
 
 function fail() {
@@ -197,6 +210,7 @@ function select(i) {
   $("name").textContent = name;
   Array.from($("gallery").children).forEach((btn, j) => btn.setAttribute("aria-current", j === index));
   syncLink();
+  compare();
   refresh();
 }
 frames.forEach(([id, name], i) => {
@@ -229,6 +243,7 @@ $("jpeg").onchange = async () => {
   if (frames.length > samples) {
     const [old] = frames.pop();
     cache.delete(old);
+    masks.delete(old);
     URL.revokeObjectURL(old);
   }
   frames.push([url, "Local frame"]);
@@ -254,7 +269,8 @@ function syncLink() {
 }
 function compare() {
   const pair = mode === "compare" && $("pair").checked;
-  const split = mode === "split" || (mode === "compare" && !pair);
+  const manual = maskControls(mode === "mask", frames[index]?.[0]);
+  const split = manual || mode === "split" || (mode === "compare" && !pair);
   $("stage").classList.toggle("paired", pair);
   $("divider").hidden = $("wipe").hidden = !split;
   $("viewpoint").hidden = mode !== "world";
@@ -262,10 +278,18 @@ function compare() {
   $("stage").style.setProperty("--cut", (split ? $("wipe").value : mode === "original" ? 100 : 0) + "%");
   $("overlay").setAttribute(
     "aria-label",
-    mode === "world" || mode === "compare" ? "Simulated road scene" : "Detection overlay",
+    mode === "mask"
+      ? "Predicted segmentation"
+      : mode === "world" || mode === "compare"
+        ? "Simulated road scene"
+        : "Detection overlay",
   );
 }
 $("wipe").oninput = $("pair").onchange = compare;
+$("manual").onchange = () => {
+  compare();
+  draw();
+};
 function move() {
   for (const id of ["shift", "lift"]) $(id + "Value").textContent = Number($(id).value).toFixed(1) + " m";
   draw();
@@ -291,7 +315,7 @@ function setMode(next) {
   compare();
   if (index !== undefined) {
     syncLink();
-    draw();
+    refresh();
   }
 }
 for (const b of buttons) b.onclick = () => setMode(b.dataset.mode);

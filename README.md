@@ -17,7 +17,17 @@ Choose one of 12 frames. Drag the divider in **Split** to compare the original w
 
 Click a picture to open that frame. Green boxes show signs, cyan shows lines and pink shows crossing stripes. The model can miss paint, including much of the exit arrow in the last frame. These examples include training views. See the [paint evaluation](docs/markings.md#current-paint-model) for results on held-out stretches.
 
-[Review a hand-traced segmentation of the roundabout](https://denysvitali.github.io/road-model/roundabout.html). Switch between photo, overlay and mask, zoom in or isolate a class. This is a visual reference independent of the model.
+### Segment a frame
+
+[Try the learned mask on the roundabout](https://denysvitali.github.io/road-model/#155437/mask) or [try a held-out crossing](https://denysvitali.github.io/road-model/#514326/mask). **Mask** predicts a class for every pixel. Adjust opacity, tap the picture to zoom, pick a class to isolate it, or save the complete colour PNG. **Open JPEG** works locally with a 1280 × 960 frame.
+
+| Roundabout · training example | Crossing · held out |
+| --- | --- |
+| [![Roundabout prediction](docs/examples/roundabout-mask.png)](https://denysvitali.github.io/road-model/#155437/mask) | [![Crossing prediction](docs/examples/crossing-mask.png)](https://denysvitali.github.io/road-model/#514326/mask) |
+
+The roundabout is a training example. Select **Manual / predicted** to compare the [hand-drawn reference](https://denysvitali.github.io/road-model/roundabout.html) on the left with the model on the right. The 21 classes include bollards, poles, signs, vehicles, curbs, walls and guardrails. Touching objects of the same class can merge. **Detections** reads individual signs and **3D** still uses its own geometry estimates. [Training and held-out results](docs/segmentation.md)
+
+This first model overfits its 16 training frames. On three held-out images, pixel accuracy is 82.74% and mean IoU is 25.50%. Road and sky are easiest. Thin objects and curbs remain unreliable.
 
 ### Compare the photo and the 3D scene
 
@@ -33,6 +43,7 @@ Click a picture to open that frame. Green boxes show signs, cyan shows lines and
 
 ```sh
 mise install
+mise exec -- cargo run --release -- segment data/drive2/pictures/155437.jpg data/mask.png
 mise exec -- cargo run --release -- scene data/drive2/pictures/155437.jpg data/scene.json
 mise exec -- cargo run --release -- track drive.mp4 track.geojson   # open in QGIS
 mise exec -- cargo run --release -- frames drive.mp4 data/frames --from 60 --to 90

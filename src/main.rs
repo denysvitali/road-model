@@ -24,6 +24,7 @@ mod roadwork;
 mod route;
 mod scene;
 mod score;
+mod segment;
 mod synth;
 mod telemetry;
 mod track;
@@ -51,6 +52,50 @@ use crate::train::Drive;
 /// Finds street signs and road markings in drive videos and puts them on the map.
 #[derive(Parser)]
 enum Command {
+    /// Predict a colour-coded semantic mask for a 1280 x 960 JPEG.
+    Segment {
+        frame: PathBuf,
+        /// Lossless PNG.
+        output: PathBuf,
+        #[arg(long, default_value = "data/segment.model")]
+        model: PathBuf,
+    },
+    /// First stage: learn segmentation features from crops of the training frames.
+    TrainEncoder {
+        output: PathBuf,
+        #[arg(long, default_value = "data/drive2")]
+        drive: PathBuf,
+        #[arg(long, default_value_t = 18.0)]
+        minutes: f64,
+        #[arg(long)]
+        from: Option<PathBuf>,
+        #[arg(long, default_value_t = 0.003)]
+        learning_rate: f64,
+        /// Also decode the labels in segments/extra from the private video.
+        #[arg(long)]
+        include_video: bool,
+    },
+    /// Second stage: learn a pixel classifier on full-frame features and bundle both stages.
+    TrainSegment {
+        encoder: PathBuf,
+        output: PathBuf,
+        #[arg(long, default_value = "data/drive2")]
+        drive: PathBuf,
+        #[arg(long, default_value_t = 3.0)]
+        minutes: f64,
+        /// Also decode the labels in segments/extra from the private video.
+        #[arg(long)]
+        include_video: bool,
+    },
+    /// Score predictions against masks on held-out stretches.
+    EvaluateSegment {
+        model: PathBuf,
+        #[arg(long, default_value = "data/drive2")]
+        drive: PathBuf,
+        /// Report fit on training images instead.
+        #[arg(long)]
+        train: bool,
+    },
     /// Extract a local 3D scene in metres from a calibrated 1280 x 960 JPEG.
     Scene {
         frame: PathBuf,
@@ -201,6 +246,16 @@ enum Command {
 
 fn main() -> Result<()> {
     match Command::parse() {
+        Command::Segment { frame, output, model } => segment::predict(&model, &frame, &output)?,
+        Command::TrainEncoder { output, drive, minutes, from, learning_rate, include_video } => {
+            let time = Duration::try_from_secs_f64(minutes * 60.0)?;
+            segment::train_encoder(&drive, from.as_deref(), &output, time, learning_rate, include_video)?;
+        }
+        Command::TrainSegment { encoder, output, drive, minutes, include_video } => {
+            let time = Duration::try_from_secs_f64(minutes * 60.0)?;
+            segment::train(&drive, &encoder, &output, time, include_video)?;
+        }
+        Command::EvaluateSegment { drive, model, train } => segment::evaluate(&model, &drive, train)?,
         Command::Scene { frame, output, models } => {
             let image = image::open(frame)?.into_rgb8();
             let device = Device::flex();

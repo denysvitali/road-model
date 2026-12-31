@@ -9,6 +9,7 @@
 !/data/finder.model
 !/data/judge.model
 !/data/paint.model
+!/data/segment.model
 # The labels of all drives are public. They hold pixels and times, no places.
 !/data/drive[1-5]/
 /data/drive[1-5]/*
@@ -20,3 +21,8 @@
 # So are some pictures of the second, checked by eye, without faces or plates.
 !/data/drive2/pictures/
 !/data/drive2/signs/
+# Only pixel annotations, including those without a public JPEG.
+!/data/drive2/segments/
+/data/drive2/segments/**
+!/data/drive2/segments/*/
+!/data/drive2/segments/*/*.svg

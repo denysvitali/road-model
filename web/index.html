@@ -42,6 +42,7 @@
       <section aria-label="Frame comparison">
         <div id="stage">
           <img id="source" alt="" />
+          <img id="reference" alt="Manual roundabout segmentation" hidden />
           <canvas width="1280" height="960" id="overlay"></canvas>
           <span id="divider" hidden>‹ ›</span>
           <input
@@ -59,6 +60,7 @@
             <button data-mode="original">Original</button>
             <button data-mode="split">Split</button>
             <button data-mode="detections" aria-pressed="true">Detections</button>
+            <button data-mode="mask">Mask</button>
             <button data-mode="world">3D</button>
             <button data-mode="compare">Compare</button>
           </div>
@@ -80,8 +82,27 @@
           <span>Photo / 3D · original camera</span>
           <label><input id="pair" type="checkbox" />Side by side</label>
         </div>
+        <div class="tools" id="maskTools" hidden>
+          <label id="opacityLabel"
+            >Opacity <input id="opacity" type="range" min="0" max="100" value="65" />
+            <output id="opacityValue">65%</output></label
+          >
+          <label id="referenceLabel"><input id="manual" type="checkbox" />Manual / predicted</label>
+          <button id="zoom" aria-pressed="false">Zoom 3×</button>
+          <output id="pixel"></output>
+        </div>
       </section>
-      <aside>
+      <aside id="maskPanel" class="panel" hidden>
+        <small id="splitName"></small>
+        <h2>Predicted mask</h2>
+        <p>
+          Choose a class to isolate it. Percentages show the share of the photo. Small and unfamiliar objects
+          can be missed or mislabeled.
+        </p>
+        <div id="maskClasses"></div>
+        <button id="saveMask" disabled>Save full mask PNG</button>
+      </aside>
+      <aside id="scenePanel">
         <div class="panel">
           <label><input id="roadside" type="checkbox" checked />Roadside estimates</label>
           <div id="objects"></div>

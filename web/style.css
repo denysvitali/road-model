@@ -136,6 +136,7 @@ section,
 }
 #stage {
   position: relative;
+  overflow: hidden;
   aspect-ratio: 4/3;
   background: #080c0e;
   --cut: 0%;
@@ -504,5 +505,67 @@ footer {
   }
   #open {
     margin-right: auto;
+  }
+}
+#maskPanel h2 {
+  margin: 4px 0;
+}
+#maskClasses {
+  display: grid;
+  gap: 3px;
+}
+#maskClasses button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 7px;
+  font-size: 13px;
+}
+#maskClasses button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+#maskClasses i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px #fff3;
+}
+#maskClasses span {
+  margin-left: auto;
+  font: 12px monospace;
+  color: var(--muted);
+}
+#maskTools label[hidden] {
+  display: none;
+}
+#opacityLabel {
+  min-width: 180px;
+}
+#opacityValue {
+  min-width: 4ch;
+}
+#saveMask {
+  margin-top: 14px;
+  width: 100%;
+  padding: 7px;
+  font-size: 13px;
+}
+@media (max-width: 520px) {
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  #maskClasses {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #maskClasses button {
+    font-size: 12px;
+    gap: 4px;
+    padding: 6px 3px;
+  }
+  #maskClasses i {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
   }
 }
