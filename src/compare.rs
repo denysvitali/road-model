@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 use crate::attach::middle;
-use crate::osm::{Roads, Way};
+use crate::osm::{Place, Roads, Way};
 use crate::route::{Spot, route};
 use crate::track::{LocalFrame, Pose};
 
@@ -92,9 +92,8 @@ fn missing_signs(json: &Value, roads: &Roads, poses: &[Pose], route: &[Option<Sp
             }
             _ => continue,
         };
-        let same =
-            |tags: &std::collections::BTreeMap<String, String>| tags.get("highway").is_some_and(|v| v == highway);
-        if !roads.points.iter().any(|p| same(&p.tags) && distance(at, p.at) <= SIGN) {
+        let same = |p: &Place| p.tags.get("highway").is_some_and(|v| v == highway);
+        if !roads.points.iter().any(|p| same(p) && distance(at, p.at) <= SIGN) {
             missing.push(difference(at, class, "not_in_osm", time, json!({})));
         }
     }
@@ -142,7 +141,6 @@ pub fn seen_from(pose: &Pose, at: (f64, f64)) -> [f64; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::osm::{Place, Way};
 
     #[test]
     fn finds_what_the_other_lacks() {
