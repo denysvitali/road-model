@@ -80,7 +80,13 @@ Independent check: dashes on Italian motorways are 12.00 m apart. Of 735 dashed 
 
 ### Lanes
 
-The number of lanes beside the car, against `lanes` in OpenStreetMap, at every frame. Before and after the rules on lanes without a second line, shoulders, and faint lines beside clear ones, with the same network:
+The number of lanes beside the car, against `lanes` in OpenStreetMap, at every frame. Lanes of both directions count, shoulders don't. Roads without a number, or tagged as unpainted, are left out. `roads.json` comes from [`roads`](osm.md), and the markings have to be of the whole video:
+
+```sh
+mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson
+```
+
+The numbers below are from an earlier script and have not been measured again with this command. Before and after the rules on lanes without a second line, shoulders, and faint lines beside clear ones, with the same network:
 
 | | Frames | Right | Off by one at most |
 | --- | --- | --- | --- |

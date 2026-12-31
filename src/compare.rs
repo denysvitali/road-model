@@ -66,13 +66,13 @@ fn difference(at: (f64, f64), what: &str, time: f64, mut properties: Value) -> V
     json!({ "type": "Feature", "geometry": geometry, "properties": properties })
 }
 
-fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
     let [east, north] = LocalFrame::new(a.0, a.1).to_local(b.0, b.1);
     east.hypot(north)
 }
 
 /// Metres to the right and ahead of the car.
-fn seen_from(pose: &Pose, at: (f64, f64)) -> [f64; 2] {
+pub fn seen_from(pose: &Pose, at: (f64, f64)) -> [f64; 2] {
     let [east, north] = LocalFrame::new(pose.latitude, pose.longitude).to_local(at.0, at.1);
     let (sin, cos) = pose.heading_deg.to_radians().sin_cos();
     [east * cos - north * sin, east * sin + north * cos]

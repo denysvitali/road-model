@@ -12,6 +12,7 @@ mod ground;
 mod judge;
 mod kinds;
 mod labels;
+mod lane_test;
 mod lanes;
 mod locate;
 mod model;
@@ -272,6 +273,14 @@ enum Command {
         #[arg(long)]
         draw: Option<PathBuf>,
     },
+    /// Compare the number of lanes beside the car with OpenStreetMap, at every frame.
+    EvaluateLanes {
+        video: PathBuf,
+        /// From `roads`.
+        roads: PathBuf,
+        /// GeoJSON from `markings`, of the whole video.
+        markings: PathBuf,
+    },
     /// Count the labelled signs that a model finds.
     Evaluate { video: PathBuf, labels: PathBuf, model: PathBuf },
 }
@@ -461,6 +470,9 @@ fn main() -> Result<()> {
             }
             let reader = Reader::load(&model, &Device::flex())?;
             paint_test::evaluate(&video, &PaintLabels::read(&labels)?, &reader, draw.as_deref())?;
+        }
+        Command::EvaluateLanes { video, roads, markings } => {
+            println!("{}", lane_test::count(&read(&markings)?, &Roads::load(&roads)?, &video::read_track(&video)?)?);
         }
         Command::Evaluate { video, labels, model } => {
             let model = train::load(&model, &Device::flex())?;

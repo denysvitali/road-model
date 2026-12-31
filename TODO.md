@@ -18,7 +18,7 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
 - [ ] Low sun: right number of lanes 25 % of the time. Review more views against the sun of drive 1, outside its test stretches, and train the paint network on them
 - [ ] A new drive only for testing. The rules for lanes were chosen on the first five drives, so their scores flatter
-- [ ] A command that counts lanes against OSM, as in the tables. So far that was a script outside the repo
+- [ ] Run `evaluate-lanes` on all drives with the current paint network, and replace the [lane table](docs/markings.md#lanes), which is from an older network and script
 - [ ] City streets, and motorways where a third lane begins or ends (39 %)
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
 - [ ] Teeth of speed bumps pass for zebra crossings, and double bars that slow drivers down for stop lines
