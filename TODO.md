@@ -22,7 +22,7 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - [ ] City streets, and motorways where a third lane begins or ends (39 %)
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
 - [ ] Teeth of speed bumps pass for zebra crossings, and double bars that slow drivers down for stop lines
-- [ ] Suggest what OSM lacks, for a person to check
+- [ ] Run `compare --signs` on all drives and check its suggestions of [what OSM lacks](docs/osm.md) in the photos
 - [ ] Import into fsdviz
 
 ## How to continue

@@ -3,7 +3,7 @@
 ```sh
 mise exec -- cargo run --release -- roads drive.mp4 roads.json nord-est-latest.osm.pbf
 mise exec -- cargo run --release -- attach drive.mp4 roads.json signs.geojson signs-on-roads.geojson
-mise exec -- cargo run --release -- compare drive.mp4 roads.json markings-on-roads.geojson to-check.geojson
+mise exec -- cargo run --release -- compare drive.mp4 roads.json markings-on-roads.geojson to-check.geojson --signs signs.geojson
 ```
 
 Take the extract of a whole region, for example from [Geofabrik](https://download.geofabrik.de). Asking a map server for the area would tell it where the car went.
@@ -18,9 +18,9 @@ Take the extract of a whole region, for example from [Geofabrik](https://downloa
 | `along_way_m` | Metres from the first node of the way |
 | `unlikely` | Such a marking makes no sense on such a road |
 
-[compare.rs](../src/compare.rs) lists zebra crossings to look at, with `time_s` to find the picture. `difference` is one of:
+[compare.rs](../src/compare.rs) lists zebra crossings and signs to look at, with `class` and `time_s` to find the picture. `difference` is one of:
 
-- `not_in_osm`: a crossing without a mapped one within 15 m.
+- `not_in_osm`: a crossing without a mapped one within 15 m. With `--signs` also a stop or give-way sign without a mapped one within 25 m, and a speed limit on a road with no `maxspeed` at all. Limits that differ are not listed. The part about signs has only been tested on made-up data.
 - `no_paint_seen`: a mapped crossing on the way, but no stripes. They may be worn, hidden by a car, or gone.
 
 Nothing is written to OpenStreetMap. A person has to check each one.

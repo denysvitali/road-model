@@ -255,7 +255,7 @@ enum Command {
         input: PathBuf,
         output: PathBuf,
     },
-    /// List where a drive and OpenStreetMap disagree about zebra crossings, to look at.
+    /// List where a drive and OpenStreetMap disagree about zebra crossings, and signs it lacks, to look at.
     Compare {
         video: PathBuf,
         /// From `roads`.
@@ -263,6 +263,9 @@ enum Command {
         /// GeoJSON from `markings`, after `attach`.
         markings: PathBuf,
         output: PathBuf,
+        /// GeoJSON from `detect`: also list stop and give-way signs and speed limits not in OSM.
+        #[arg(long)]
+        signs: Option<PathBuf>,
     },
     /// Compare the road markings that a model sees with labelled ones.
     EvaluatePaint {
@@ -457,12 +460,21 @@ fn main() -> Result<()> {
             write(&output, &json)?;
             println!("{count} on a road");
         }
-        Command::Compare { video, roads, markings, output } => {
-            let list = compare::compare(&read(&markings)?, &Roads::load(&roads)?, &video::read_track(&video)?)?;
+        Command::Compare { video, roads, markings, output, signs } => {
+            let signs = signs.map(|path| read(&path)).transpose()?;
+            let list = compare::compare(
+                &read(&markings)?,
+                signs.as_ref(),
+                &Roads::load(&roads)?,
+                &video::read_track(&video)?,
+            )?;
             write(&output, &list)?;
             let features = list["features"].as_array().map_or(&[][..], Vec::as_slice);
             let missing = features.iter().filter(|f| f["properties"]["difference"] == "not_in_osm").count();
-            println!("{missing} crossings not in OSM, {} in OSM without paint", features.len() - missing);
+            println!(
+                "{missing} crossings and signs not in OSM, {} crossings in OSM without paint",
+                features.len() - missing
+            );
         }
         Command::EvaluatePaint { video, labels, model, draw } => {
             if let Some(folder) = &draw {
