@@ -14,7 +14,7 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 ## Next
 
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
-- [ ] Label more parking areas, sidewalks and verges on training roads. Reprojected parking IoU was below 1% where measurable.
+- [ ] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards, so [the new model isn't in use](docs/segmentation.md#new-labels-for-drives-6-and-7). Find out why on the development views, not the test ones.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
 - [ ] Low sun: right number of lanes 25 % of the time. Review more views against the sun of drive 1, outside its test stretches, and train the paint network on them
 - [ ] A new drive only for testing. The rules for lanes were chosen on the first five drives, so their scores flatter
@@ -22,7 +22,7 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - [ ] City streets, and motorways where a third lane begins or ends (39 %)
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
 - [ ] Teeth of speed bumps pass for zebra crossings, and double bars that slow drivers down for stop lines
-- [ ] Run `compare --signs` on all drives and check its suggestions of [what OSM lacks](docs/osm.md) in the photos
+- [ ] Check the suggestions of `compare --signs` for drives 1, 2 and 4 [in the photos](docs/osm.md)
 - [ ] Import into fsdviz
 
 ## How to continue

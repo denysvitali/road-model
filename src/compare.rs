@@ -22,6 +22,9 @@ const BEST: f64 = 14.0;
 const ASIDE: f64 = 4.0;
 /// A sign stands beside the road, but is mapped on it, at the line or the junction. Metres.
 const SIGN: f64 = 25.0;
+/// This close to mapped traffic lights a sign only counts while they are off, and only they are
+/// mapped, metres.
+const LIGHTS: f64 = 30.0;
 /// A speed limit is for the road the car is on this far past the sign, metres. Mappers split roads
 /// near the sign.
 const PAST: std::ops::Range<f64> = 15.0..60.0;
@@ -72,6 +75,7 @@ pub fn compare(json: &Value, signs: Option<&Value>, roads: &Roads, poses: &[Pose
 fn missing_signs(json: &Value, roads: &Roads, poses: &[Pose], route: &[Option<Spot>]) -> Result<Vec<Value>> {
     let mut missing = Vec::new();
     let mut limits = HashSet::new();
+    let mut listed = Vec::new();
     for feature in json["features"].as_array().context("signs are not a GeoJSON feature collection")? {
         let properties = &feature["properties"];
         let class = properties["class"].as_str().context("sign without class")?;
@@ -92,8 +96,14 @@ fn missing_signs(json: &Value, roads: &Roads, poses: &[Pose], route: &[Option<Sp
             }
             _ => continue,
         };
-        let same = |p: &Place| p.tags.get("highway").is_some_and(|v| v == highway);
-        if !roads.points.iter().any(|p| same(p) && distance(at, p.at) <= SIGN) {
+        let near = |value: &str, reach: f64| {
+            let is = |p: &Place| p.tags.get("highway").is_some_and(|v| v == value);
+            roads.points.iter().any(|p| is(p) && distance(at, p.at) <= reach)
+        };
+        // One that was hidden for a while is found twice.
+        let again = listed.iter().any(|&(other, place)| other == class && distance(at, place) <= SIGN);
+        if !near(highway, SIGN) && !near("traffic_signals", LIGHTS) && !again {
+            listed.push((class, at));
             missing.push(difference(at, class, "not_in_osm", time, json!({})));
         }
     }
@@ -204,7 +214,8 @@ mod tests {
         let ways =
             vec![road(1, 0.0, 200.0, &[]), road(2, 200.0, 400.0, &[("maxspeed", "50")]), road(3, 400.0, 700.0, &[])];
         let give_way = Place { id: 9, tags: tags(&[("highway", "give_way")]), at: at(0.0, 110.0), way: false };
-        let roads = Roads { ways, points: vec![give_way] };
+        let lights = Place { id: 8, tags: tags(&[("highway", "traffic_signals")]), at: at(0.0, 580.0), way: false };
+        let roads = Roads { ways, points: vec![give_way, lights] };
         let drive = |turn_after: f64| -> Vec<_> {
             let pose = |i: i32| {
                 let north = f64::from(i) * 10.0;
@@ -233,6 +244,8 @@ mod tests {
         let signs = [
             sign("yield", 120.0),
             sign("stop", 120.0),
+            // The same one, seen again.
+            sign("stop", 126.0),
             unknown,
             // Just before the part with the limit.
             sign("maxspeed:50", 195.0),
@@ -240,6 +253,8 @@ mod tests {
             sign("maxspeed:70", 420.0),
             sign("maxspeed:70", 500.0),
             sign("no_parking", 500.0),
+            // For when the traffic lights are off.
+            sign("yield", 560.0),
         ];
         assert_eq!(list(&signs, &drive(1e9)), [("stop".to_owned(), None), ("maxspeed:70".to_owned(), Some(3))]);
         // Turning off right after the sign, nobody knows which road it is for.

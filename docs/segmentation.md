@@ -40,6 +40,22 @@ Try **Photo / predicted** on the [crossing](https://denysvitali.github.io/road-m
 
 **Training fit** on the nine public images went from 95.79% to 95.86% accuracy and from 75.23% to 74.91% mean IoU. On the [roundabout](https://denysvitali.github.io/road-model/#155437/mask) alone, pixel accuracy went from 94.46% to 94.68% and pole IoU from 38.0% to 42.7%. The prediction now separates the two triangular signs and the plate between them. **Manual / predicted** shows where poles are still incomplete.
 
+### New labels for drives 6 and 7
+
+The private annotations for drives 6 and 7 behind the numbers above are lost, so those rows can't be reproduced. We drew new ones: 11 training views and three development views of drive 6, and five test views of drive 7. The test views are spaced evenly along the drive, at least 150 m from any training view and from drive 6, and were chosen before looking at predictions. Six more public training views of drives 2 and 4 show parking, sidewalks and parked cars.
+
+A model trained on these 57 frames, with a fine-tuned encoder, was the better of two on the development views. We scored it once on the test sets and **did not publish it**, because mean IoU fell and signs and bollards got worse:
+
+| Held-out set | Pixel accuracy | Mean IoU | Sidewalk, reprojected | Parking, reprojected |
+| --- | ---: | ---: | ---: | ---: |
+| Drive 2 | 87.20% → 88.44% | 42.09% → 41.58% | 15.4% → 25.8% | 0.0% → 0.0% |
+| Drive 1 | 80.91% → 82.98% | 39.17% → 37.83% | 16.4% → 31.9% | 0.0% → 5.8% |
+| Drive 3 | 90.14% → 90.00% | 43.06% → 42.92% | 42.0% → 51.0% | 0.4% → 26.2% |
+| Drive 7, new views | 86.25% → 86.80% | 45.19% → 43.07% | 42.3% → 35.5% | 0.0% → 0.0% |
+| **Mean** | **86.12% → 87.05%** | **42.38% → 41.35%** | | |
+
+Compare later models with the first number of each pair.
+
 ### Held-out IoU by class
 
 Each cell shows the previous model followed by the current one. FP means the model predicted a class absent from the labels, scoring zero. A dash means both were empty.
@@ -72,9 +88,9 @@ Each cell shows the previous model followed by the current one. FP means the mod
 
 Each mask is a manually annotated SVG named by milliseconds. The new masks use a half-size drawing grid, with approximate outlines and repeated shapes for cars and posts. Draw from back to front, cover every pixel, and use opaque palette fills. The last shape at a pixel wins. The rasterizer disables antialiasing to keep the class colours distinct. A smaller viewBox is fine with a 1280 × 960 viewport.
 
-- Training uses [nine public JPEGs and masks](../data/drive2/segments/train) plus the annotations for 18 private frames of [drive 2](../data/drive2/segments/extra), 13 of [drive 4](../data/drive4/segments/extra) and 11 of drive 6. The footage and the annotations for drives 6 and 7 stay private.
+- Training uses [nine public JPEGs and masks](../data/drive2/segments/train) plus the annotations for 19 private frames of [drive 2](../data/drive2/segments/extra), 18 of [drive 4](../data/drive4/segments/extra) and 11 of drive 6. The published model used 18, 13 and 11, the last from the lost set. The footage and the annotations for drives 6 and 7 stay private.
 - The original test set contains [three public frames](../data/drive2/segments/test). The extra tests use [three frames of drive 1](../data/drive1/segments/test), [four of drive 3](../data/drive3/segments/test) and five of drive 7. None of these three drives supplied training data for segmentation. The loader checks a 15-second margin around each drive’s test timestamps and the reserved stretches in its `labels.json`.
-- Four separate development views from drives 2, 4 and 6 helped compare checkpoints. They are excluded from training and all reported test results.
+- Three separate development views from drive 6 help compare checkpoints. The published model used four others, now lost. They are excluded from training and all reported test results.
 
 Shadows on the road count as road. White and yellow markings share one class. Curbs, sidewalks, walls and guardrails have separate labels. Boundaries of foliage, fences, distant objects and very narrow poles are approximate. There is no pedestrian class.
 

@@ -20,7 +20,7 @@ Take the extract of a whole region, for example from [Geofabrik](https://downloa
 
 [compare.rs](../src/compare.rs) lists zebra crossings and signs to look at, with `class` and `time_s` to find the picture. `difference` is one of:
 
-- `not_in_osm`: a crossing without a mapped one within 15 m. With `--signs` also a stop or give-way sign without a mapped one within 25 m, and a speed limit on a road with no `maxspeed` at all. Limits that differ are not listed. The part about signs has only been tested on made-up data.
+- `not_in_osm`: a crossing without a mapped one within 15 m. With `--signs` also a stop or give-way sign without a mapped one within 25 m, and a speed limit on a road with no `maxspeed` at all. Limits that differ are not listed. Signs within 30 m of mapped traffic lights are left out: they only count while the lights are off. On drives 3, 5, 6 and 7 this left 13 of 28 suggestions. In the photos 10 of them are signs read right, 3 of those inside garages. The rule about lights was made on these drives, so expect less elsewhere.
 - `no_paint_seen`: a mapped crossing on the way, but no stripes. They may be worn, hidden by a car, or gone.
 
 Nothing is written to OpenStreetMap. A person has to check each one.
