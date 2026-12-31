@@ -68,7 +68,7 @@ export function displayMask(ctx, entry) {
   const list = $("maskClasses");
   list.replaceChildren();
   $("pixel").value = "";
-  $("saveMask").disabled = $("manual").disabled = $("photoMask").disabled = $("zoom").disabled = !entry;
+  for (const id of ["saveMask", "manual", "photoMask", "zoom", "rebuild"]) $(id).disabled = !entry;
   $("saveMask").onclick =
     $("overlay").onclick =
     $("overlay").onpointermove =

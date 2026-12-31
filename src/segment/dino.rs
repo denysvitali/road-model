@@ -9,7 +9,9 @@ use burn::tensor::{
 use image::{RgbImage, imageops};
 use safetensors::{Dtype, SafeTensors};
 
-pub(super) const DIM: usize = 384;
+const DIM: usize = 384;
+// Earlier blocks carry more local shape information than the final embedding.
+pub(super) const FEATURES: usize = DIM * 2;
 pub(super) const LEVEL: usize = 4;
 const HEADS: usize = 6;
 const PATCH: usize = 14;
@@ -168,12 +170,22 @@ impl Dino {
         let pixels = Tensor::from_data(TensorData::new(input, [PATCHES, PIXELS]), &self.prefix.device());
         let x = self.patch.forward(pixels) + self.positions.clone();
         let mut x = Tensor::cat(vec![self.prefix.clone(), x], 0);
-        for block in &self.blocks {
+        let patches = |x: Tensor<2>| x.slice([PREFIX..PREFIX + PATCHES, 0..DIM]);
+        let normalise = |x: Tensor<2>| {
+            let length = x.clone().square().mean_dim(1).clamp_min(1e-8).sqrt();
+            x / length
+        };
+        let (early, late) = self.blocks.split_at(8);
+        for block in early {
             x = block.forward(x);
         }
-        let x = self.norm.forward(x.slice([PREFIX..PREFIX + PATCHES, 0..DIM]));
-        let length = x.clone().square().mean_dim(1).clamp_min(1e-8).sqrt();
-        (x / length).into_data().try_to_vec().expect("float patch descriptors")
+        let detail = patches(x.clone());
+        let detail = normalise(detail.clone() - detail.mean_dim(1));
+        for block in late {
+            x = block.forward(x);
+        }
+        let scene = normalise(self.norm.forward(patches(x)));
+        Tensor::cat(vec![scene, detail], 1).into_data().try_to_vec().expect("float patch descriptors")
     }
 }
 

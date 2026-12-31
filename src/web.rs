@@ -69,10 +69,11 @@ impl Detector {
         self.segmenter.segment(&image, context, &Device::flex()).map_err(|e| JsError::new(&e.to_string()))
     }
 
-    pub fn detect(&self, jpeg: &[u8]) -> Result<String, JsError> {
+    pub fn detect(&self, jpeg: &[u8], labels: &[u8]) -> Result<String, JsError> {
         let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)?.into_rgb8();
         let scene =
-            scene::extract(&image, &self.finder, &self.judge, &self.paint).map_err(|e| JsError::new(&e.to_string()))?;
+            scene::extract(&image, &self.finder, &self.judge, &self.paint, (!labels.is_empty()).then_some(labels))
+                .map_err(|e| JsError::new(&e.to_string()))?;
         Ok(serde_json::to_string(&scene)?)
     }
 }

@@ -7,12 +7,13 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
 - **Paint and lanes:** paint F1 rose from 87.84 to 88.45 % on 51 test views. With the previous network the lane count was right 84 % of the time on most motorways and 78 % on main roads at night. [Details](docs/markings.md)
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
-- **3D:** compare a photo with the [estimated scene](README.md#compare-the-photo-and-the-3d-scene) in the frame explorer.
-- The [21-class segmentation model](docs/segmentation.md) combines DINOv2 with local features learned on 40 frames. Mean IoU reached 42.07% on three public test images and 39.79% and 41.26% on two unseen drives.
+- The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) can use the predicted mask for vehicles, posts, curved walls, guardrails, curbs and supplementary sign panels.
+- The [21-class model](docs/segmentation.md) trained on 51 frames. Across 15 held-out views, mean IoU averaged over four drives rose from 42.2% to 44.8%. Most of the gain was on wet roads.
 
 ## Next
 
-- [ ] Improve thin poles and lamps and test in different light. Stream cached features before training on more than 40 frames. Check pole and barrier depths across frames before using masks in 3D.
+- [ ] Measure depth repeatability across more frame pairs with `track::Pose`. One signpost differed by 4.2 m. Handle slopes and partial occlusion before mapping mask geometry.
+- [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
 - [ ] Low sun: right number of lanes 25 % of the time. Review more views against the sun of drive 1, outside its test stretches, and train the paint network on them
 - [ ] A new drive only for testing. The rules for lanes were chosen on the first five drives, so their scores flatter
 - [ ] A command that counts lanes against OSM, as in the tables. So far that was a script outside the repo
@@ -28,7 +29,7 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 2. To use the models on a video, run `detect` and `markings` as in the [README](README.md).
 3. To train or score, put each video at `data/driveN/video.mp4`. The videos are not in the repo, so ask the owner. Only the labels of drives 1–5 are public.
 4. Review views as described for [signs](docs/training.md) and [paint](docs/markings.md), never within 15 s of a test stretch.
-5. Go on from the current model, into a new file. It takes about an hour, and only one training fits into 4 GB of memory:
+5. Go on from the current model, into a new file. It takes about an hour, so run one training job at a time within the 3 GB memory budget.
 
    ```sh
    mise exec -- cargo run --release -- train-paint data/paint-new.model data/drive{1,2,3,4,5} --minutes 60 --from data/paint.model

@@ -25,28 +25,32 @@ Open the [held-out crossing](https://denysvitali.github.io/road-model/#514326/ma
 | --- | --- |
 | [![Roundabout prediction](docs/examples/roundabout-mask.png)](https://denysvitali.github.io/road-model/#155437/mask) | [![Crossing prediction](docs/examples/crossing-mask.png)](https://denysvitali.github.io/road-model/#514326/mask) |
 
-On the [roundabout](https://denysvitali.github.io/road-model/#155437/mask), **Manual / predicted** shows the [hand-drawn reference](https://denysvitali.github.io/road-model/roundabout.html) on the left and the prediction on the right. The model trained on this image. It still merges the three signs and misses parts of thin poles. **Detections** reads individual signs and **3D** uses its own geometry estimates.
+On the [roundabout](https://denysvitali.github.io/road-model/#155437/mask), **Manual / predicted** shows the [hand-drawn reference](https://denysvitali.github.io/road-model/roundabout.html) alongside the prediction. Zoom in on the two triangles and the small panel between them. The model trained on this frame. A final pass uses dark gaps in the photo to separate adjacent sign faces.
 
-The model now combines features learned from 40 annotated frames with [DINOv2](https://huggingface.co/facebook/dinov2-with-registers-small). On the three public held-out images, mean IoU rose from 25.50% to 42.07% and pixel accuracy from 82.74% to 87.17%. [See results on all ten held-out frames across three drives](docs/segmentation.md#results).
+The model combines [DINOv2](https://huggingface.co/facebook/dinov2-with-registers-small) with local features learned from 51 annotated frames. Averaging each drive equally, mean intersection over union (IoU) rose from 42.2% to 44.8% across 15 held-out frames. The largest gain came on wet roads. On the three public test frames, pole IoU improved from 12.7% to 31.3%, while signs and bollards lost ground. [See all four drives and 21 classes](docs/segmentation.md#results).
 
-The first time you choose **Mask**, the browser downloads 24.7 MB of additional weights. **Open JPEG** processes a 1280 × 960 frame on your device. Images stay local.
+**Open JPEG** processes a 1280 × 960 frame on your device. The first use of segmentation downloads 24.7 MB of additional weights. Images stay local.
 
 ### Compare the photo and the 3D scene
 
-[![A roundabout approach in the camera and the reconstructed view](docs/examples/roundabout.jpg)](https://denysvitali.github.io/road-model/#155437/compare)
+[![Roundabout photo beside the scene reconstructed from the predicted mask, signs and road markings](docs/examples/roundabout.jpg)](https://denysvitali.github.io/road-model/#155437/compare/mask)
 
-[Open the roundabout](https://denysvitali.github.io/road-model/#155437/compare) or [inspect motorway walls](https://denysvitali.github.io/road-model/#2729611/compare). **Compare** keeps the original camera position. Drag the divider or select **Side by side**. In **3D**, raise the camera or move sideways to inspect the spacing. The grid is 2 m. The renderer builds the scene from the extracted geometry and [sign graphics](assets/signs), without the photo.
+[Compare the roundabout](https://denysvitali.github.io/road-model/#155437/compare/mask) or choose **Compare in 3D** from any mask. Drag the divider or select **Side by side**. The [movable 3D view](https://denysvitali.github.io/road-model/#155437/world/mask) lets you raise the camera or shift sideways. Grid lines are 2 m apart. The renderer uses the scene geometry and [sign graphics](assets/signs). It has no access to the source photo.
 
-**Open JPEG** runs locally on a 1280 × 960 frame. The scale assumes [one calibrated camera](src/camera.rs) and flat ground. The [roadside detector](src/roadside.rs) looks for paired edges of poles, bollards, curbs, walls and guardrails. These are estimates. It can join unrelated edges, confuse low walls with guardrails and miss objects whose bases are hidden. Vehicles, vegetation and buildings are outside the simulation. Sign supports and surface styles are illustrative.
+**Use mask geometry** traces curved walls, curbs and guardrails and places vehicles, poles and bollards at their estimated ground contacts. The sign and paint models supply individual sign faces and road markings. A separate blank panel under a sign indicates a possible supplementary plate with unknown text. Uncheck the option for the faster [edge detector](https://denysvitali.github.io/road-model/#2729611/compare), which skips segmentation and vehicles.
 
-**Save full scene JSON** exports all candidates before display filters. The `scene` command produces the same format. Coordinates are metres right, up from the road and ahead. Each structure has two ground endpoints (identical for posts), height and width. Paint cells are rectangles given by left, far, right and near. Sign depth uses typical sign sizes. If an estimated wall would hide the sign, we move it forward along the viewing ray and set `wall_limited`. For signs, `depth_error` includes size and pixel uncertainty and any such adjustment. For roadside structures, it estimates how much depth changes for a 12 px contact error. Neither is a measured accuracy guarantee. A good visual match from the original viewpoint alone cannot verify depth.
+The reconstruction assumes flat ground and [one calibrated camera](src/camera.rs). Hidden or clipped objects can disappear, including the parked cars on the right. Vehicle length is estimated at 2.2 times visible width, with all vehicles aligned to the camera. Sign supports and surface styles are illustrative. Buildings and vegetation are only shown in the mask.
+
+**Save full scene JSON** exports all candidates before display filters. The `scene` command produces the same format. Coordinates are metres right, up from the road and ahead. Each structure has two endpoints (identical for posts, far and near for vehicles), height and width. Paint cells are rectangles given by left, far, right and near.
+
+Sign depth uses typical sign sizes. If an estimated wall would hide a sign, we move it forward along the viewing ray and set `wall_limited`. For signs, `depth_error` includes size and pixel uncertainty and any such adjustment. For roadside structures, it estimates how much depth changes for a 12 px contact error. A close visual match can still be metres off in depth. [Geometry and limitations](docs/segmentation.md#reconstruct-a-scene)
 
 ## Command line
 
 ```sh
 mise install
 mise exec -- cargo run --release -- segment data/drive2/pictures/155437.jpg data/mask.png
-mise exec -- cargo run --release -- scene data/drive2/pictures/155437.jpg data/scene.json
+mise exec -- cargo run --release -- scene data/drive2/pictures/155437.jpg data/scene.json --mask
 mise exec -- cargo run --release -- track drive.mp4 track.geojson   # open in QGIS
 mise exec -- cargo run --release -- frames drive.mp4 data/frames --from 60 --to 90
 mise exec -- cargo run --release -- locate data/drive1/video.mp4 data/drive1/labels.json data/drive1/truth.geojson

@@ -12,6 +12,7 @@ use crate::camera;
 use crate::model::{Block, double};
 
 mod dino;
+mod thin;
 pub use dino::Dino;
 
 /// Class index is part of the model format. Append new classes at the end.
@@ -40,9 +41,14 @@ pub const PALETTE: [(&str, u32); 21] = [
 ];
 const CLASSES: usize = PALETTE.len();
 const SKY: u8 = 1;
-const POLE: u8 = 11;
+pub(crate) const WALL: u8 = 6;
+pub(crate) const CURB: u8 = 8;
+pub(crate) const POLE: u8 = 11;
 const FIXTURE: u8 = 12;
-const BOLLARD: u8 = 16;
+pub(crate) const SIGN: u8 = 14;
+pub(crate) const VEHICLE: u8 = 15;
+pub(crate) const BOLLARD: u8 = 16;
+pub(crate) const GUARDRAIL: u8 = 20;
 // Sparse labels get more weight during training. Cap the effect of uncertain outlines.
 const WEIGHT: [f32; CLASSES] = [1., 1., 1.3, 2., 2., 3., 3., 3., 5., 3., 4., 6., 6., 5., 6., 4., 7., 5., 5., 2., 3.];
 const CHANNELS: usize = 8;
@@ -50,7 +56,7 @@ const W: usize = camera::SIZE.0 as usize / 2;
 const H: usize = camera::SIZE.1 as usize / 2;
 
 const WIDTHS: [usize; 5] = [16, 24, 40, 64, 96];
-const DETAIL: usize = CHANNELS + 16;
+const DETAIL: usize = CHANNELS + 24;
 const HIDDEN: usize = 96;
 const DESCRIPTOR: usize = DETAIL + WIDTHS[0] + WIDTHS[1] + WIDTHS[2] + WIDTHS[3] + WIDTHS[4];
 
@@ -105,15 +111,15 @@ impl Encoder {
 
 /// Frozen full-frame features. Cache the grids once, sample only the pixels
 /// requested by a batch. Expanding every grid to full resolution would not fit.
-struct Pyramid {
-    input: Vec<f32>,
-    levels: Vec<Vec<f32>>,
+struct Pyramid<T = f32> {
+    input: Vec<T>,
+    levels: Vec<Vec<T>>,
 }
 
-impl Pyramid {
+impl<T: Copy + Into<f32>> Pyramid<T> {
     fn describe(&self, i: usize, row: &mut [f32]) {
         for (c, v) in row[..CHANNELS].iter_mut().enumerate() {
-            *v = self.input[c * W * H + i];
+            *v = self.input[c * W * H + i].into();
         }
         let (x, y) = (i % W, i / W);
         for (k, r) in [3, 12].into_iter().enumerate() {
@@ -124,7 +130,7 @@ impl Pyramid {
                 (y + r).min(H - 1) * W + x,
             ];
             for (j, near) in neighbours.into_iter().enumerate() {
-                row[CHANNELS + k * 4 + j] = self.input[near] - self.input[i];
+                row[CHANNELS + k * 4 + j] = self.input[near].into() - row[0];
             }
         }
         // Unlike a single strong edge, posts stand out on both sides
@@ -134,14 +140,26 @@ impl Pyramid {
             let right = (x + radius).min(W - 1);
             let mut a = 0.;
             let mut b = 0.;
-            for dy in [-8, -4, 0, 4, 8] {
+            let mut dark = 0.;
+            let mut bright = 0.;
+            // A faint pole persists much farther vertically than a spot.
+            // Bound each vote so one high-contrast row cannot dominate.
+            for dy in [-32, -24, -16, -8, -4, 0, 4, 8, 16, 24, 32] {
                 let start = y.saturating_add_signed(dy).min(H - 1) * W;
-                let centre = self.input[start + x];
-                a += self.input[start + left] - centre;
-                b += self.input[start + right] - centre;
+                let centre = self.input[start + x].into();
+                let l = self.input[start + left].into() - centre;
+                let r = self.input[start + right].into() - centre;
+                if dy.abs() <= 8 {
+                    a += l;
+                    b += r;
+                }
+                dark += l.min(r).clamp(0., 0.25);
+                bright += (-l).min(-r).clamp(0., 0.25);
             }
             row[CHANNELS + 8 + k] = a * 0.2;
             row[CHANNELS + 12 + k] = b * 0.2;
+            row[CHANNELS + 16 + k] = dark;
+            row[CHANNELS + 20 + k] = bright;
         }
         let mut at = DETAIL;
         for (level, (&channels, data)) in WIDTHS.iter().zip(&self.levels).enumerate() {
@@ -153,7 +171,7 @@ impl Pyramid {
 
 // Channels are contiguous at each location. Align pixel centres, clamping
 // to the first and last patch near the image boundary.
-fn interpolate(data: &[f32], row: &mut [f32], i: usize, level: usize) {
+fn interpolate<T: Copy + Into<f32>>(data: &[T], row: &mut [f32], i: usize, level: usize) {
     let w = W >> level;
     let h = H >> level;
     let position = |coord: usize, size: usize| {
@@ -170,7 +188,7 @@ fn interpolate(data: &[f32], row: &mut [f32], i: usize, level: usize) {
     };
     let (a, b, c, d) = (get(x0, y0), get(x1, y0), get(x0, y1), get(x1, y1));
     for k in 0..channels {
-        row[k] = ((1. - u) * a[k] + u * b[k]) * (1. - v) + ((1. - u) * c[k] + u * d[k]) * v;
+        row[k] = ((1. - u) * a[k].into() + u * b[k].into()) * (1. - v) + ((1. - u) * c[k].into() + u * d[k].into()) * v;
     }
 }
 
@@ -188,7 +206,7 @@ impl Head {
     fn new(device: &Device) -> Self {
         Self {
             local: LinearConfig::new(DESCRIPTOR, HIDDEN).init(device),
-            context: LinearConfig::new(dino::DIM, HIDDEN).with_bias(false).init(device),
+            context: LinearConfig::new(dino::FEATURES, HIDDEN).with_bias(false).init(device),
             b: LinearConfig::new(HIDDEN, 64).init(device),
             out: LinearConfig::new(64, CLASSES).init(device),
             dropout: DropoutConfig::new(0.1).init(),
@@ -197,7 +215,7 @@ impl Head {
     }
 
     fn project(&self, context: Tensor<2>) -> Tensor<2> {
-        self.context.forward(self.feature_dropout.forward(context)) * 0.15
+        self.context.forward(self.feature_dropout.forward(context)) * 0.12
     }
 
     fn forward(&self, local: Tensor<2>, projected: Tensor<2>) -> Tensor<2> {
@@ -223,7 +241,7 @@ impl Segmenter {
         camera::check_size(image.dimensions())?;
         // A linear projection commutes with bilinear interpolation. Run it
         // once per patch instead of 256 times for each of its grid samples.
-        let patches = TensorData::new(dino.encode(image), [dino::PATCHES, dino::DIM]);
+        let patches = TensorData::new(dino.encode(image), [dino::PATCHES, dino::FEATURES]);
         let context =
             self.head.project(Tensor::from_data(patches, device)).into_data().try_to_vec::<f32>().expect("context");
         let pixels = sample(image, W, H, |x, y| (x * 2, y * 2), |rgb| rgb);
@@ -259,9 +277,10 @@ impl Segmenter {
                 }
             }
         }
+        thin::align(&mut scores, W, H);
         let labels = decode(&scores, W, H);
         let edges = smooth(image, &refine(image, &labels));
-        Ok(smooth(image, &sky_poles(image, &edges)))
+        Ok(thin::finish(image, &smooth(image, &sky_poles(image, &edges))))
     }
 }
 
@@ -454,7 +473,7 @@ fn decode(scores: &[f32], width: usize, height: usize) -> Vec<u8> {
 #[cfg(not(target_arch = "wasm32"))]
 mod training;
 #[cfg(not(target_arch = "wasm32"))]
-pub use training::{evaluate, predict, train, train_encoder};
+pub use training::{evaluate, predict, predict_labels, train, train_encoder};
 
 #[cfg(test)]
 mod tests {
@@ -465,15 +484,15 @@ mod tests {
         let device = Device::flex();
         let head = Head::new(&device);
         let n = dino::PATCHES;
-        let context: Vec<_> = (0..n * dino::DIM).map(|i| (i % 59) as f32 * 0.02).collect();
+        let context: Vec<_> = (0..n * dino::FEATURES).map(|i| (i % 59) as f32 * 0.02).collect();
         let project = |data: &[f32]| {
-            let shape = [data.len() / dino::DIM, dino::DIM];
+            let shape = [data.len() / dino::FEATURES, dino::FEATURES];
             let tensor = Tensor::from_data(TensorData::new(data.to_vec(), shape), &device);
             head.project(tensor).into_data().try_to_vec::<f32>().unwrap()
         };
         let projected = project(&context);
         for i in [0, W - 1, 123 * W + 7, 219 * W + 341, W * H - 1] {
-            let mut local = [0.; dino::DIM];
+            let mut local = [0.; dino::FEATURES];
             let mut expected = [0.; HIDDEN];
             interpolate(&context, &mut local, i, dino::LEVEL);
             interpolate(&projected, &mut expected, i, dino::LEVEL);
@@ -554,7 +573,7 @@ mod tests {
             net.head
                 .forward(
                     Tensor::zeros([6, DESCRIPTOR], &device),
-                    net.head.project(Tensor::zeros([6, dino::DIM], &device))
+                    net.head.project(Tensor::zeros([6, dino::FEATURES], &device))
                 )
                 .dims(),
             [6, CLASSES]

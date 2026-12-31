@@ -5,6 +5,7 @@ use crate::video;
 use anyhow::{Context, ensure};
 use burn::store::ModuleRecord;
 use burn::tensor::activation::log_softmax;
+use burn::tensor::bf16;
 use fastrand::Rng;
 use resvg::{tiny_skia, usvg};
 use std::{
@@ -45,9 +46,9 @@ fn rasterize(svg: &str) -> Result<Vec<u8>> {
         .collect()
 }
 
-// Per view: 40 MiB of local features, 1.8 MiB of context, the example
-// and the class index. Leave room for attention and training below 3 GB.
-const MAX_VIEWS: usize = 40;
+// Per view: 20 MiB of local features, 3.6 MiB of context, < 5 MiB
+// of image and mask and a class index. Leave room for training below 3 GB.
+const MAX_VIEWS: usize = 72;
 
 fn masks(dir: &Path) -> Result<BTreeMap<u64, PathBuf>> {
     let mut masks = BTreeMap::new();
@@ -279,10 +280,19 @@ pub fn train_encoder(
 /// Learn to combine all five resolutions, using the same full-frame
 /// normalisation at training and inference. Sample rare classes more often.
 struct Points {
-    grids: Vec<Pyramid>,
+    grids: Vec<Pyramid<bf16>>,
     context: Vec<Vec<f32>>,
     by_class: [Vec<u32>; CLASSES],
     cumulative: [f32; CLASSES],
+}
+
+// Keep the feature maps at half the size between batches. All arithmetic,
+// including interpolation and the entire browser path, stays in f32.
+impl Pyramid {
+    fn compact(self) -> Pyramid<bf16> {
+        let pack = |vec: Vec<f32>| vec.into_iter().map(bf16::from_f32).collect();
+        Pyramid { input: pack(self.input), levels: self.levels.into_iter().map(pack).collect() }
+    }
 }
 
 impl Points {
@@ -295,7 +305,7 @@ impl Points {
         let mut rng = Rng::with_seed(9);
         // Encode the coarse grids first, so attention scratch space never
         // competes with the full-resolution feature cache.
-        let dino = pretrained(device)?;
+        let dino = pretrained(Path::new("data"), device)?;
         let threads = std::thread::available_parallelism()?.get().min(4);
         for chunk in examples.chunks(threads) {
             std::thread::scope(|scope| {
@@ -336,7 +346,7 @@ impl Points {
                     let class = e.labels[p.y * 2 * W + p.x + offset];
                     by_class[class as usize].push((grids.len() * W * H + i) as u32);
                 }
-                grids.push(encoder.encode(&pixels, device));
+                grids.push(encoder.encode(&pixels, device).compact());
             }
         }
         let mut total = 0.;
@@ -349,7 +359,7 @@ impl Points {
 
     fn batch(&self, rng: &mut Rng, size: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
         let mut x = vec![0.; size * DESCRIPTOR];
-        let mut context = vec![0.; size * dino::DIM];
+        let mut context = vec![0.; size * dino::FEATURES];
         let mut y = vec![0.; size * CLASSES];
         for (i, row) in x.as_chunks_mut::<DESCRIPTOR>().0.iter_mut().enumerate() {
             let p = rng.f32() * self.cumulative[CLASSES - 1];
@@ -360,7 +370,12 @@ impl Points {
             // Sometimes withhold the whole patch descriptor so the local features
             // also have to explain the label, even inside a coarse region.
             if rng.f32() >= 0.15 {
-                interpolate(&self.context[grid], &mut context[i * dino::DIM..][..dino::DIM], index, dino::LEVEL);
+                interpolate(
+                    &self.context[grid],
+                    &mut context[i * dino::FEATURES..][..dino::FEATURES],
+                    index,
+                    dino::LEVEL,
+                );
             }
             self.grids[grid].describe(index, row);
             y[i * CLASSES + class] = 1.;
@@ -377,7 +392,7 @@ impl Learner for Head {
         let size = x.len() / DESCRIPTOR;
         let input = Tensor::from_data(TensorData::new(x, [size, DESCRIPTOR]), device);
         let truth = Tensor::from_data(TensorData::new(y, [size, CLASSES]), device);
-        let scene = Tensor::from_data(TensorData::new(context, [size, dino::DIM]), device);
+        let scene = Tensor::from_data(TensorData::new(context, [size, dino::FEATURES]), device);
         (log_softmax(self.forward(input, self.project(scene)), 1) * truth).sum() / -(size as f32)
     }
 }
@@ -405,14 +420,18 @@ pub fn train(drive: &[PathBuf], base: &Path, output: &Path, time: Duration, incl
     )
 }
 
-fn pretrained(device: &Device) -> Result<Dino> {
-    let file = "data/dino.safetensors";
-    Dino::load(&fs::read(file).with_context(|| format!("read {file}"))?, device)
+fn pretrained(dir: &Path, device: &Device) -> Result<Dino> {
+    let file = dir.join("dino.safetensors");
+    Dino::load(&fs::read(&file).with_context(|| format!("read {}", file.display()))?, device)
+}
+
+pub fn predict_labels(model: &Path, weights: &Path, image: &RgbImage) -> Result<Vec<u8>> {
+    let device = Device::flex();
+    load(model, &device)?.segment(image, &pretrained(weights, &device)?, &device)
 }
 
 pub fn predict(model: &Path, frame: &Path, output: &Path) -> Result<()> {
-    let device = Device::flex();
-    let labels = load(model, &device)?.segment(&image::open(frame)?.into_rgb8(), &pretrained(&device)?, &device)?;
+    let labels = predict_labels(model, Path::new("data"), &image::open(frame)?.into_rgb8())?;
     let mut map = tiny_skia::Pixmap::new(camera::SIZE.0, camera::SIZE.1).context("empty mask")?;
     for (p, id) in map.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(labels) {
         p[..3].copy_from_slice(&PALETTE[id as usize].1.to_be_bytes()[1..]);
@@ -452,7 +471,7 @@ impl Scores {
 pub fn evaluate(model: &Path, drive: &Path, train: bool, include_video: bool) -> Result<()> {
     let device = Device::flex();
     let net = load(model, &device)?;
-    let dino = pretrained(&device)?;
+    let dino = pretrained(Path::new("data"), &device)?;
     let mut scores = Scores::default();
     println!("{}", if train { "Training fit" } else { "Held out" });
     for example in examples(&[drive.to_owned()], train, include_video)? {
@@ -479,6 +498,21 @@ pub fn evaluate(model: &Path, drive: &Path, train: bool, include_video: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_cache_preserves_interpolated_features() {
+        let grid = Pyramid {
+            input: vec![0.375, -1.5],
+            levels: vec![(0..((W * H) >> 8)).map(|i| (i % 31) as f32 * 0.007).collect()],
+        };
+        let mut expected = [0.];
+        interpolate(&grid.levels[0], &mut expected, 17 * W + 38, 4);
+        let cache = grid.compact();
+        let mut actual = [0.];
+        interpolate(&cache.levels[0], &mut actual, 17 * W + 38, 4);
+        assert_eq!(cache.input[1].to_f32(), -1.5);
+        assert!((expected[0] - actual[0]).abs() < 0.001);
+    }
 
     #[test]
     fn opaque_svg_labels_follow_paint_order_and_match_palette() {

@@ -108,6 +108,9 @@ enum Command {
         output: PathBuf,
         #[arg(long, default_value = "data")]
         models: PathBuf,
+        /// Estimate structures and vehicle footprints from semantic segmentation.
+        #[arg(long)]
+        mask: bool,
     },
     /// Write the driven track as GeoJSON.
     Track { video: PathBuf, output: PathBuf },
@@ -264,13 +267,15 @@ fn main() -> Result<()> {
         Command::EvaluateSegment { drive, model, train, include_video } => {
             segment::evaluate(&model, &drive, train, include_video)?;
         }
-        Command::Scene { frame, output, models } => {
+        Command::Scene { frame, output, models, mask } => {
             let image = image::open(frame)?.into_rgb8();
             let device = Device::flex();
             let finder = train::load(&models.join("finder.model"), &device)?;
             let judge = Judge::load(&models.join("judge.model"), &device)?;
             let paint = Reader::load(&models.join("paint.model"), &device)?;
-            let scene = scene::extract(&image, &finder, &judge, &paint)?;
+            let labels =
+                mask.then(|| segment::predict_labels(&models.join("segment.model"), &models, &image)).transpose()?;
+            let scene = scene::extract(&image, &finder, &judge, &paint, labels.as_deref())?;
             std::fs::write(output, serde_json::to_vec(&scene)?)?;
         }
         Command::Track { video, output } => {

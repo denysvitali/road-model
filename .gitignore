@@ -11,7 +11,7 @@
 !/data/paint.model
 !/data/segment.model
 !/data/dino.safetensors
-# The labels of all drives are public. They hold pixels and times, no places.
+# Only drives 1–5 have public labels. They hold pixels and times, no places.
 !/data/drive[1-5]/
 /data/drive[1-5]/*
 !/data/drive[1-5]/labels.json

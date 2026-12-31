@@ -13,10 +13,12 @@ use crate::kinds;
 use crate::model::{Finder, overlap};
 use crate::paint::{COARSE, Paint, Reader};
 use crate::roadside::{self, Structure};
+use crate::segment::SIGN;
 
 #[derive(Serialize)]
 pub struct Scene {
     camera: Camera,
+    mask_geometry: bool,
     signs: Vec<Sign>,
     structures: Vec<Structure>,
     /// Opposite corners of paint cells [left, far, right, near] on the road.
@@ -41,6 +43,18 @@ struct Sign {
     height: f64,
     depth_error: f64,
     wall_limited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plate: Option<Plate>,
+}
+
+/// A supplementary panel has no inferred wording. It shares its parent's depth.
+#[derive(Serialize)]
+struct Plate {
+    pixels: PixelBox,
+    centre: [f64; 3],
+    width: f64,
+    height: f64,
+    depth_error: f64,
 }
 
 impl Sign {
@@ -59,7 +73,51 @@ impl Sign {
             height,
             depth_error: z * noise.hypot(2.0 / h),
             wall_limited: false,
+            plate: None,
         }
+    }
+
+    /// Look below the face for a separate, wide and nearly solid sign region.
+    fn panel(&self, labels: &[u8]) -> Option<Plate> {
+        const W: usize = camera::SIZE.0 as usize;
+        const H: usize = camera::SIZE.1 as usize;
+        let [x, y, w, h] = self.pixels;
+        let u = (x + w / 2.) as usize;
+        let v = (y + h / 2.) as usize;
+        if self.score < 0.8 || w < 18. || u >= W || v >= H || labels[v * W + u] != SIGN {
+            return None;
+        }
+        let gap = (v..H).find(|&j| labels[j * W + u] != SIGN)?;
+        if (gap as f64 - y - h).abs() > h * 0.25 {
+            return None;
+        }
+        let top = (gap..H.min(gap + 6)).find(|&j| labels[j * W + u] == SIGN)?;
+        let end = (top..H).find(|&j| labels[j * W + u] != SIGN)?;
+        let row = (top + end) / 2 * W;
+        let left = (0..u).rev().find(|&i| labels[row + i] != SIGN)? + 1;
+        let right = (u..W).find(|&i| labels[row + i] != SIGN)?;
+        let (width, height) = ((right - left) as f64, (end - top) as f64);
+        let cx = left as f64 + width / 2.;
+        if height < 4.
+            || !(1.6..=6.).contains(&(width / height))
+            || !(0.6..=1.3).contains(&(width / w))
+            || (cx - u as f64).abs() > w * 0.15
+        {
+            return None;
+        }
+        let count: usize =
+            (top..end).map(|j| labels[j * W + left..j * W + right].iter().filter(|&&c| c == SIGN).count()).sum();
+        if (count as f64) < 0.85 * width * height {
+            return None;
+        }
+        let z = self.centre[2];
+        Some(Plate {
+            pixels: [left as f64, top as f64, width, height],
+            centre: camera::at_depth([cx, top as f64 + height / 2.], z),
+            width: camera::length(width, z),
+            height: camera::length(height, z),
+            depth_error: self.depth_error,
+        })
     }
 
     /// A visible board should not sit behind an opaque wall. Intersect rays through
@@ -103,7 +161,13 @@ fn painted(cells: &[Paint], x: i32, y: i32) -> bool {
         && cells[row as usize / COARSE * (COLUMNS / COARSE) + col as usize / COARSE] != Paint::Nothing
 }
 
-pub fn extract(image: &RgbImage, finder: &Finder, judge: &Judge, reader: &Reader) -> anyhow::Result<Scene> {
+pub fn extract(
+    image: &RgbImage,
+    finder: &Finder,
+    judge: &Judge,
+    reader: &Reader,
+    mask: Option<&[u8]>,
+) -> anyhow::Result<Scene> {
     camera::check_size(image.dimensions())?;
     let device = Device::flex();
     let crops: Vec<_> = finder.find(image, 0.15, &device).iter().map(|(pixels, _)| Crop::new(image, pixels)).collect();
@@ -116,9 +180,19 @@ pub fn extract(image: &RgbImage, finder: &Finder, judge: &Judge, reader: &Reader
         }
     }
     let cells = reader.read(&View::new(image), &device);
-    let structures = roadside::detect(image, |x, y| painted(&cells, x, y));
+    let structures = match mask {
+        Some(labels) => roadside::reconstruct(image, labels)?,
+        None => roadside::detect(image, |x, y| painted(&cells, x, y)),
+    };
     for sign in &mut signs {
         sign.keep_visible(&structures);
+    }
+    if let Some(labels) = mask {
+        for i in 0..signs.len() {
+            signs[i].plate = signs[i]
+                .panel(labels)
+                .filter(|p| !signs.iter().any(|s| s.score >= 0.5 && overlap(&p.pixels, &s.pixels) > 0.4));
+        }
     }
     let mut markings = BTreeMap::new();
     for (i, kind) in cells.into_iter().enumerate() {
@@ -132,12 +206,31 @@ pub fn extract(image: &RgbImage, finder: &Finder, judge: &Judge, reader: &Reader
         markings.entry(kind.name()).or_insert_with(Vec::new).push([left, far, right, near]);
     }
     let camera = Camera { centre: camera::CENTRE, focal: camera::FOCAL, height: camera::HEIGHT, size: camera::SIZE };
-    Ok(Scene { camera, signs, structures, markings })
+    Ok(Scene { camera, mask_geometry: mask.is_some(), signs, structures, markings })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn additional_panel_needs_a_gap_and_a_wide_face() {
+        let w = camera::SIZE.0 as usize;
+        let mut mask = vec![0; w * camera::SIZE.1 as usize];
+        let sign = Sign::new([50., 80., 40., 40.], 0.9, None);
+        for y in 80..136 {
+            mask[y * w + 50..y * w + 90].fill(SIGN);
+        }
+        assert!(sign.panel(&mask).is_none());
+        mask[120 * w..121 * w].fill(0);
+        let panel = sign.panel(&mask).unwrap();
+        assert_eq!(panel.pixels, [50., 121., 40., 15.]);
+        assert_eq!(panel.centre[2], sign.centre[2]);
+        for y in 136..161 {
+            mask[y * w + 50..y * w + 90].fill(SIGN);
+        }
+        assert!(sign.panel(&mask).is_none());
+    }
     #[test]
     fn only_occluding_walls_limit_depth_and_preserve_image_size() {
         let mut sign = Sign::new([945., 438., 40., 40.], 0.9, kinds::find("no_stopping"));

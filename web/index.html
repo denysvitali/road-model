@@ -90,6 +90,7 @@
           <label><input id="photoMask" type="checkbox" />Photo / predicted</label>
           <label id="referenceLabel"><input id="manual" type="checkbox" />Manual / predicted</label>
           <button id="zoom" aria-pressed="false">Zoom 3×</button>
+          <button id="rebuild" disabled>Compare in 3D</button>
           <output id="pixel"></output>
         </div>
       </section>
@@ -109,7 +110,9 @@
       </aside>
       <aside id="scenePanel">
         <div class="panel">
-          <label><input id="roadside" type="checkbox" checked />Roadside estimates</label>
+          <label><input id="useMask" type="checkbox" />Use mask geometry</label>
+          <p id="geometryNote"></p>
+          <label><input id="roadside" type="checkbox" checked />Scene objects</label>
           <div id="objects"></div>
           <p>Nearest depth per type. ± shows sensitivity to a 12 px shift of the road contact point.</p>
           <button id="save" disabled>Save full scene JSON</button>
@@ -125,8 +128,8 @@
           <div id="legend"></div>
         </div>
         <p>
-          This local simulation assumes flat ground and typical sign sizes. Roadside types are geometric
-          guesses. Sign supports are illustrative. Compare locks the camera to the photo.
+          This local simulation assumes flat ground and typical sign sizes. Sign supports are illustrative.
+          Compare locks the camera to the photo.
         </p>
       </aside>
     </div>

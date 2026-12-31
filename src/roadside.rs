@@ -1,4 +1,7 @@
-//! Proposals from paired image edges. All distances are in the local camera frame.
+//! Roadside structures from paired image edges or a predicted mask, in the local camera frame.
+
+mod mask;
+pub use mask::reconstruct;
 
 use image::{GrayImage, RgbImage};
 use serde::Serialize;
@@ -13,6 +16,7 @@ pub enum Kind {
     Curb,
     Wall,
     Guardrail,
+    Vehicle,
 }
 
 #[derive(Debug, Serialize)]

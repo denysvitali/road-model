@@ -34,6 +34,7 @@ export const colors = {
   wall: "#e79aff",
   guardrail: "#ffcf61",
   curb: "#66ffac",
+  vehicle: "#74a2ff",
 };
 const up = ([x, y, z], h) => [x, y + h, z];
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -59,7 +60,9 @@ export function outline(ctx, project, structures) {
     width,
     height,
   } of structures) {
-    const l = [a[0] - width / 2, 0, a[2]],
+    // Vehicle footprints extend away from the visible face.
+    const start = kind === "vehicle" ? b : a;
+    const l = [start[0] - width / 2, 0, start[2]],
       r = [b[0] + width / 2, 0, b[2]];
     const color = colors[kind];
     polygon(ctx, project, [l, r, up(r, height), up(l, height)], color + "44", color);
@@ -117,9 +120,9 @@ export function render(ctx, camera, markings, structures, signs, offset, lift, r
 
   // Split long solids into short sections for back-to-front drawing.
   const faces = [];
-  function face(vertices, color) {
+  function face(vertices, color, stroke) {
     const z = vertices.reduce((sum, p) => sum + p[2], 0) / vertices.length;
-    faces.push({ z, draw: () => polygon(ctx, project, vertices, color) });
+    faces.push({ z, draw: () => polygon(ctx, project, vertices, color, stroke) });
   }
   function beam(a, b, w, h, palette) {
     const dx = b[0] - a[0],
@@ -159,6 +162,36 @@ export function render(ctx, camera, markings, structures, signs, offset, lift, r
     width: w,
     height: h,
   } of structures) {
+    if (kind === "vehicle") {
+      const body = ["#618acc", "#42659e", "#91b6e8"];
+      const tyres = ["#1b2330", "#101721", "#30394a"];
+      for (const t of [0.17, 0.83]) {
+        const p = mix(a, b, t);
+        for (const side of [-1, 1]) {
+          const x = p[0] + side * w * 0.43;
+          beam([x, 0, p[2] - w * 0.16], [x, 0, p[2] + w * 0.16], w * 0.15, h * 0.3, tyres);
+        }
+      }
+      beam(up(a, h * 0.12), up(b, h * 0.12), w, h * 0.48, body);
+      const cabin = (side, t, level) => {
+        const [x, , z] = mix(a, b, t);
+        return [x + side * w, level * h, z];
+      };
+      const roof = [];
+      for (const side of [-1, 1]) {
+        const front = cabin(side * 0.36, 0.3, 1);
+        const back = cabin(side * 0.36, 0.81, 1);
+        face([cabin(side * 0.47, 0.11, 0.6), front, back, cabin(side * 0.47, 0.98, 0.6)], "#223950");
+        if (side < 0) roof.push(front, back);
+        else roof.push(back, front);
+        const x = b[0] + side * w * 0.36;
+        beam([x, h * 0.4, b[2]], [x, h * 0.4, b[2] - 0.02], w * 0.19, h * 0.11, stone);
+      }
+      face([cabin(-0.47, 0.98, 0.6), roof[1], roof[2], cabin(0.47, 0.98, 0.6)], "#17293c");
+      face(roof, body[2]);
+      beam(up(b, h * 0.16), up([b[0], 0, b[2] - 0.025], h * 0.16), w * 0.88, h * 0.09, tyres);
+      continue;
+    }
     if (kind === "pole" || kind === "bollard") {
       shadow(a, w / 2, h);
       if (kind === "pole") post(a, w, h);
@@ -194,12 +227,19 @@ export function render(ctx, camera, markings, structures, signs, offset, lift, r
     width: w,
     height: h,
     kind,
+    plate,
   } of signs) {
     // Supports are illustrative. Overhead boards do not imply a post in the traffic lane.
     if (kind !== "direction" && y > h / 2 && y - h / 2 < 4.0) {
       const base = [x, 0, z + 0.07];
       shadow(base, 0.05, y);
       post(base, 0.075, y);
+    }
+    if (plate) {
+      const [px, py, pz] = plate.centre;
+      const l = [px - plate.width / 2, py - plate.height / 2, pz];
+      const r = [px + plate.width / 2, l[1], pz];
+      face([l, r, up(r, plate.height), up(l, plate.height)], "#f3f7fa", "#445566");
     }
     const [l, t] = project([x - w / 2, y + h / 2, z]);
     const [r, b] = project([x + w / 2, y - h / 2, z]);

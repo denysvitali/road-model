@@ -26,8 +26,13 @@ const paintKey = {
 const $ = (id) => document.getElementById(id);
 const canvas = $("overlay"),
   ctx = canvas.getContext("2d");
-const cache = new Map();
-const masks = new Map();
+const results = { mask: new Map(), edges: new Map(), geometry: new Map() };
+const masks = results.mask;
+const sceneType = () => ($("useMask").checked ? "geometry" : "edges");
+function nextJob(id) {
+  if (mode === "mask" || ($("useMask").checked && !masks.has(id))) return "mask";
+  return sceneType();
+}
 let index,
   worker,
   running = false,
@@ -57,7 +62,7 @@ function draw() {
   $("save").disabled = true;
   $("count").textContent = "–";
   $("percent").textContent = $("level").value + "%";
-  const entry = cache.get(frames[index][0]);
+  const entry = results[sceneType()].get(frames[index][0]);
   if (!entry) return;
   const { camera, markings, signs, structures } = entry.result;
   const project = projector(camera);
@@ -84,9 +89,10 @@ function draw() {
     const dot = document.createElement("i");
     dot.style.backgroundColor = color;
     const distance = document.createElement("span");
-    const nearest = items.sort((a, b) => a.base[1][2] - b.base[1][2])[0];
+    const nearest = items.reduce((a, b) => (a.base[1][2] < b.base[1][2] ? a : b));
     distance.textContent = nearest.base[1][2].toFixed(1) + " ± " + nearest.depth_error[1].toFixed(1) + " m";
-    row.append(dot, title(kind) + " × " + items.length, distance);
+    const section = entry.result.mask_geometry && ["wall", "curb", "guardrail"].includes(kind);
+    row.append(dot, title(kind) + (section ? " section" : "") + " × " + items.length, distance);
     $("objects").append(row);
   }
   if (!structures.length) $("objects").textContent = "No roadside candidates";
@@ -157,29 +163,28 @@ function draw() {
 // Keep at most one inference in flight. A quick sequence of clicks skips intermediate frames.
 function refresh() {
   const id = frames[index][0],
-    mask = mode === "mask",
-    entry = (mask ? masks : cache).get(id);
+    job = nextJob(id),
+    entry = results[job].get(id);
   draw();
   $("retry").hidden = true;
   $("status").className = entry ? "" : "busy";
   $("status").textContent = entry
-    ? entry.ms + " ms · local"
-    : cache.size || masks.size
-      ? mask
-        ? "Segmenting…"
-        : "Detecting…"
-      : "Loading models…";
+    ? entry.ms + (job === "geometry" ? masks.get(id).ms : 0) + " ms · local"
+    : !worker
+      ? "Loading models…"
+      : { mask: "Segmenting…", geometry: "Building scene…", edges: "Detecting…" }[job];
   if (entry || running) return;
   if (!worker) {
     worker = new Worker("./worker.js", { type: "module" });
     worker.onerror = fail;
     worker.onmessage = ({ data }) => {
+      const current = data.id === frames[index][0] && data.job === nextJob(data.id);
       if (data.progress) {
-        if (data.id === frames[index][0] && mode === "mask") $("status").textContent = data.progress;
+        if (current) $("status").textContent = data.progress;
         return;
       }
       if (data.error) {
-        if (data.id === frames[index][0] && data.mask === (mode === "mask")) return fail();
+        if (current) return fail();
         running = false;
         return refresh();
       }
@@ -187,13 +192,15 @@ function refresh() {
         running = false;
         return refresh();
       }
-      (data.mask ? masks : cache).set(data.id, data);
+      results[data.job].set(data.id, data);
       running = false;
       refresh();
     };
   }
   running = true;
-  worker.postMessage({ id, src: file(id), mask });
+  // Keep the original mask available for display and PNG export.
+  const labels = job === "geometry" ? masks.get(id).result.pixels : undefined;
+  worker.postMessage({ id, src: file(id), job, labels });
 }
 
 function fail() {
@@ -246,8 +253,7 @@ $("jpeg").onchange = async () => {
   $("message").textContent = "";
   if (frames.length > samples) {
     const [old] = frames.pop();
-    cache.delete(old);
-    masks.delete(old);
+    for (const cache of Object.values(results)) cache.delete(old);
     URL.revokeObjectURL(old);
   }
   frames.push([url, "Local frame"]);
@@ -269,7 +275,9 @@ function syncLink() {
     history.replaceState(null, "", location.pathname);
     return;
   }
-  history.replaceState(null, "", "#" + frames[index][0] + (mode === "detections" ? "" : "/" + mode));
+  const geometry = mode !== "mask" && $("useMask").checked;
+  const suffix = mode === "detections" && !geometry ? "" : "/" + mode;
+  history.replaceState(null, "", "#" + frames[index][0] + suffix + (geometry ? "/mask" : ""));
 }
 function compare() {
   const pair = mode === "compare" && $("pair").checked;
@@ -308,7 +316,7 @@ $("reset").onclick = () => {
   move();
 };
 $("save").onclick = () => {
-  const entry = cache.get(frames[index][0]);
+  const entry = results[sceneType()].get(frames[index][0]);
   if (!entry) return;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(entry.result)], { type: "application/json" }));
@@ -327,7 +335,26 @@ function setMode(next) {
   }
 }
 for (const b of buttons) b.onclick = () => setMode(b.dataset.mode);
-const [requested, view] = location.hash.slice(1).split("/");
+function geometryNote() {
+  $("geometryNote").textContent = $("useMask").checked
+    ? "Vehicles face along the camera axis. Length is estimated at 2.2 times the visible width. " +
+      "Curved barriers use multiple sections."
+    : "Reconstruct vehicles, posts and barriers from segmentation. Loads 25 MB on first use.";
+}
+$("useMask").onchange = () => {
+  geometryNote();
+  syncLink();
+  refresh();
+};
+$("rebuild").onclick = () => {
+  $("useMask").checked = true;
+  $("roadside").checked = true;
+  geometryNote();
+  setMode("compare");
+};
+const [requested, view, source] = location.hash.slice(1).split("/");
+$("useMask").checked = source === "mask";
+geometryNote();
 if (buttons.some((b) => b.dataset.mode === view)) setMode(view);
 select(
   Math.max(
