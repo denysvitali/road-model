@@ -11,6 +11,9 @@ use image::RgbImage;
 use crate::camera;
 use crate::model::{Block, double};
 
+mod dino;
+pub use dino::Dino;
+
 /// Class index is part of the model format. Append new classes at the end.
 pub const PALETTE: [(&str, u32); 21] = [
     ("Road", 0x434d6c),
@@ -36,12 +39,19 @@ pub const PALETTE: [(&str, u32); 21] = [
     ("Guardrail", 0xd59336),
 ];
 const CLASSES: usize = PALETTE.len();
+const SKY: u8 = 1;
+const POLE: u8 = 11;
+const FIXTURE: u8 = 12;
+const BOLLARD: u8 = 16;
+// Sparse labels get more weight during training. Cap the effect of uncertain outlines.
+const WEIGHT: [f32; CLASSES] = [1., 1., 1.3, 2., 2., 3., 3., 3., 5., 3., 4., 6., 6., 5., 6., 4., 7., 5., 5., 2., 3.];
 const CHANNELS: usize = 8;
 const W: usize = camera::SIZE.0 as usize / 2;
 const H: usize = camera::SIZE.1 as usize / 2;
 
 const WIDTHS: [usize; 5] = [16, 24, 40, 64, 96];
-const DETAIL: usize = CHANNELS + 8;
+const DETAIL: usize = CHANNELS + 16;
+const HIDDEN: usize = 96;
 const DESCRIPTOR: usize = DETAIL + WIDTHS[0] + WIDTHS[1] + WIDTHS[2] + WIDTHS[3] + WIDTHS[4];
 
 #[derive(Module, Debug)]
@@ -117,49 +127,82 @@ impl Pyramid {
                 row[CHANNELS + k * 4 + j] = self.input[near] - self.input[i];
             }
         }
+        // Unlike a single strong edge, posts stand out on both sides
+        // and persist across rows. Sample both polarities and widths.
+        for (k, radius) in [1, 2, 4, 8].into_iter().enumerate() {
+            let left = x.saturating_sub(radius);
+            let right = (x + radius).min(W - 1);
+            let mut a = 0.;
+            let mut b = 0.;
+            for dy in [-8, -4, 0, 4, 8] {
+                let start = y.saturating_add_signed(dy).min(H - 1) * W;
+                let centre = self.input[start + x];
+                a += self.input[start + left] - centre;
+                b += self.input[start + right] - centre;
+            }
+            row[CHANNELS + 8 + k] = a * 0.2;
+            row[CHANNELS + 12 + k] = b * 0.2;
+        }
         let mut at = DETAIL;
         for (level, (&channels, data)) in WIDTHS.iter().zip(&self.levels).enumerate() {
-            let w = W >> level;
-            let h = H >> level;
-            let position = |coord: usize, size: usize| {
-                let f = ((coord as f32 + 0.5) / (1 << level) as f32 - 0.5).max(0.);
-                let a = f as usize;
-                (a, (a + 1).min(size - 1), f - a as f32)
-            };
-            let (x0, x1, u) = position(x, w);
-            let (y0, y1, v) = position(y, h);
-            let get = |x, y| {
-                let start: usize = (y * w + x) * channels;
-                &data[start..start + channels]
-            };
-            let (a, b, c, d) = (get(x0, y0), get(x1, y0), get(x0, y1), get(x1, y1));
-            for k in 0..channels {
-                row[at + k] = ((1. - u) * a[k] + u * b[k]) * (1. - v) + ((1. - u) * c[k] + u * d[k]) * v;
-            }
+            interpolate(data, &mut row[at..at + channels], i, level);
             at += channels;
         }
     }
 }
 
+// Channels are contiguous at each location. Align pixel centres, clamping
+// to the first and last patch near the image boundary.
+fn interpolate(data: &[f32], row: &mut [f32], i: usize, level: usize) {
+    let w = W >> level;
+    let h = H >> level;
+    let position = |coord: usize, size: usize| {
+        let f = ((coord as f32 + 0.5) / (1 << level) as f32 - 0.5).max(0.);
+        let a = f as usize;
+        (a, (a + 1).min(size - 1), f - a as f32)
+    };
+    let (x0, x1, u) = position(i % W, w);
+    let (y0, y1, v) = position(i / W, h);
+    let channels = row.len();
+    let get = |x, y| {
+        let start: usize = (y * w + x) * channels;
+        &data[start..start + channels]
+    };
+    let (a, b, c, d) = (get(x0, y0), get(x1, y0), get(x0, y1), get(x1, y1));
+    for k in 0..channels {
+        row[k] = ((1. - u) * a[k] + u * b[k]) * (1. - v) + ((1. - u) * c[k] + u * d[k]) * v;
+    }
+}
+
 #[derive(Module, Debug)]
 struct Head {
-    a: Linear,
+    local: Linear,
+    context: Linear,
     b: Linear,
     out: Linear,
     dropout: Dropout,
+    feature_dropout: Dropout,
 }
 
 impl Head {
     fn new(device: &Device) -> Self {
         Self {
-            a: LinearConfig::new(DESCRIPTOR, 96).init(device),
-            b: LinearConfig::new(96, 64).init(device),
+            local: LinearConfig::new(DESCRIPTOR, HIDDEN).init(device),
+            context: LinearConfig::new(dino::DIM, HIDDEN).with_bias(false).init(device),
+            b: LinearConfig::new(HIDDEN, 64).init(device),
             out: LinearConfig::new(64, CLASSES).init(device),
             dropout: DropoutConfig::new(0.1).init(),
+            feature_dropout: DropoutConfig::new(0.4).init(),
         }
     }
-    fn forward(&self, x: Tensor<2>) -> Tensor<2> {
-        let x = self.dropout.forward(relu(self.a.forward(x)));
+
+    fn project(&self, context: Tensor<2>) -> Tensor<2> {
+        self.context.forward(self.feature_dropout.forward(context)) * 0.15
+    }
+
+    fn forward(&self, local: Tensor<2>, projected: Tensor<2>) -> Tensor<2> {
+        let x = self.local.forward(local) + projected;
+        let x = self.dropout.forward(relu(x));
         self.out.forward(relu(self.b.forward(x)))
     }
 }
@@ -176,10 +219,25 @@ impl Segmenter {
     }
 
     /// Return palette indices, one per source pixel, in row-major order.
-    pub fn segment(&self, image: &RgbImage, device: &Device) -> Result<Vec<u8>> {
+    pub fn segment(&self, image: &RgbImage, dino: &Dino, device: &Device) -> Result<Vec<u8>> {
         camera::check_size(image.dimensions())?;
+        // A linear projection commutes with bilinear interpolation. Run it
+        // once per patch instead of 256 times for each of its grid samples.
+        let patches = TensorData::new(dino.encode(image), [dino::PATCHES, dino::DIM]);
+        let context =
+            self.head.project(Tensor::from_data(patches, device)).into_data().try_to_vec::<f32>().expect("context");
         let pixels = sample(image, W, H, |x, y| (x * 2, y * 2), |rgb| rgb);
         let pyramid = self.encoder.encode(&pixels, device);
+        // Partially compensate for rare-class sampling so thin predictions
+        // do not spread across adjacent road and sky.
+        let correction: [f32; CLASSES] = std::array::from_fn(|i| {
+            let factor = match i as u8 {
+                POLE => 0.2,
+                BOLLARD => 0.7,
+                _ => 0.3,
+            };
+            factor * WEIGHT[i].ln()
+        });
         let mut scores = vec![0.; W * H * CLASSES];
         // Process strips so the browser does not need a second full feature map.
         const STRIP: usize = W * 16;
@@ -189,15 +247,21 @@ impl Segmenter {
                 pyramid.describe(start + i, row);
             }
             let input = Tensor::from_data(TensorData::new(points, [STRIP, DESCRIPTOR]), device);
-            let output = self.head.forward(input).into_data().try_to_vec::<f32>().expect("float logits");
+            let mut projected = vec![0.; STRIP * HIDDEN];
+            for (i, row) in projected.as_chunks_mut::<HIDDEN>().0.iter_mut().enumerate() {
+                interpolate(&context, row, start + i, dino::LEVEL);
+            }
+            let hints = Tensor::from_data(TensorData::new(projected, [STRIP, HIDDEN]), device);
+            let output = self.head.forward(input, hints).into_data().try_to_vec::<f32>().expect("float logits");
             for (i, row) in output.as_chunks::<CLASSES>().0.iter().enumerate() {
                 for (c, &value) in row.iter().enumerate() {
-                    scores[c * W * H + start + i] = value;
+                    scores[c * W * H + start + i] = value - correction[c];
                 }
             }
         }
         let labels = decode(&scores, W, H);
-        Ok(smooth(image, &labels))
+        let edges = smooth(image, &refine(image, &labels));
+        Ok(smooth(image, &sky_poles(image, &edges)))
     }
 }
 
@@ -259,6 +323,80 @@ fn features(input: &mut Vec<f32>, pixels: &[Pixel], width: usize) {
 fn neighbour(pixel: usize, size: usize) -> usize {
     let cell = pixel / 2;
     if pixel.is_multiple_of(2) { cell.saturating_sub(1) } else { (cell + 1).min(size - 1) }
+}
+
+/// Move coarse boundaries towards edges in the original image. Only sample
+/// around a possible transition. Weights fall with colour and spatial distance,
+/// so pixels across a kerb or a narrow post have little influence.
+fn refine(image: &RgbImage, labels: &[u8]) -> Vec<u8> {
+    const R: usize = 12;
+    const SCALE: u32 = 3 * 16 * 16;
+    let w = image.width() as usize;
+    let h = image.height() as usize;
+    let rgb = image.as_raw().as_chunks::<3>().0;
+    let mut result = labels.to_vec();
+    for y in R..h - R {
+        for x in R..w - R {
+            let i = y * w + x;
+            let class = labels[i];
+            if [1, 4, 8, R]
+                .into_iter()
+                .all(|d| [i - d, i + d, i - w * d, i + w * d].into_iter().all(|k| labels[k] == class))
+            {
+                continue;
+            }
+            let mut votes = [0u32; CLASSES];
+            votes[class as usize] = 512;
+            for v in (y - R..=y + R).step_by(2) {
+                let dy = y.abs_diff(v).pow(2);
+                for u in (x - R..=x + R).step_by(2) {
+                    let j = v * w + u;
+                    let diff: u32 = (0..3).map(|c| u32::from(rgb[i][c].abs_diff(rgb[j][c])).pow(2)).sum();
+                    let colour = 512 * SCALE / (SCALE + diff);
+                    let space = (x.abs_diff(u).pow(2) + dy) as u32;
+                    votes[labels[j] as usize] += colour * colour / 512 * 50 / (50 + space);
+                }
+            }
+            result[i] = votes.iter().enumerate().max_by_key(|(_, votes)| *votes).unwrap().0 as u8;
+        }
+    }
+    result
+}
+
+/// Recover thin shafts that disappear on the half-resolution grid. Require a
+/// vertical contrast against open sky and an independent prediction nearby.
+/// Read the original mask throughout so a new pixel cannot seed another pole.
+fn sky_poles(image: &RgbImage, labels: &[u8]) -> Vec<u8> {
+    let w = image.width() as usize;
+    let h = image.height() as usize;
+    let rgb = image.as_raw().as_chunks::<3>().0;
+    let light = |i: usize| {
+        let [r, g, b] = rgb[i].map(i32::from);
+        (r + 2 * g + b) / 4
+    };
+    let contrast = |i: usize| {
+        let a = light(i - 10);
+        let b = light(i + 10);
+        a.abs_diff(b) <= 10 && light(i).abs_diff((a + b) / 2) >= 4
+    };
+    let mut result = labels.to_vec();
+    for y in 0..h {
+        for x in 12..w - 12 {
+            let i = y * w + x;
+            if labels[i] != SKY || labels[i - 12] != SKY || labels[i + 12] != SKY || !contrast(i) {
+                continue;
+            }
+            let nearby = (y.saturating_sub(12)..=(y + 12).min(h - 1)).step_by(3);
+            if nearby.filter(|v| contrast(v * w + x)).count() < 6 {
+                continue;
+            }
+            let mut column = (y.saturating_sub(64)..=(y + 64).min(h - 1)).step_by(3);
+            if column.any(|v| labels[v * w + x - 4..=v * w + x + 4].iter().any(|&p| matches!(p, POLE | FIXTURE))) {
+                result[i] = POLE;
+            }
+        }
+    }
+    result
 }
 
 /// Suppress speckles while keeping narrow objects with a visible colour edge.
@@ -323,6 +461,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn training_and_browser_can_project_in_either_order() {
+        let device = Device::flex();
+        let head = Head::new(&device);
+        let n = dino::PATCHES;
+        let context: Vec<_> = (0..n * dino::DIM).map(|i| (i % 59) as f32 * 0.02).collect();
+        let project = |data: &[f32]| {
+            let shape = [data.len() / dino::DIM, dino::DIM];
+            let tensor = Tensor::from_data(TensorData::new(data.to_vec(), shape), &device);
+            head.project(tensor).into_data().try_to_vec::<f32>().unwrap()
+        };
+        let projected = project(&context);
+        for i in [0, W - 1, 123 * W + 7, 219 * W + 341, W * H - 1] {
+            let mut local = [0.; dino::DIM];
+            let mut expected = [0.; HIDDEN];
+            interpolate(&context, &mut local, i, dino::LEVEL);
+            interpolate(&projected, &mut expected, i, dino::LEVEL);
+            for (a, b) in project(&local).iter().zip(expected) {
+                assert!((a - b).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn sky_contrast_only_extends_nearby_predictions() {
+        let image = RgbImage::from_fn(64, 180, |x, _| image::Rgb([if x == 25 || x == 44 { 160 } else { 180 }; 3]));
+        let mut labels = vec![SKY; 64 * 180];
+        for y in 5..16 {
+            labels[y * 64 + 25] = FIXTURE;
+        }
+        labels[40 * 64 + 25] = 14;
+        let result = sky_poles(&image, &labels);
+        assert_eq!(result[34 * 64 + 25], POLE);
+        assert_eq!(result[34 * 64 + 44], SKY);
+        assert_eq!(result[40 * 64 + 25], 14);
+        assert_eq!(result[122 * 64 + 25], SKY);
+    }
+
+    #[test]
+    fn refinement_follows_the_photo_when_the_mask_edge_is_offset() {
+        let image = RgbImage::from_fn(64, 48, |x, _| image::Rgb([if x < 32 { 0 } else { 255 }; 3]));
+        let labels: Vec<_> = (0..64 * 48).map(|i| u8::from(i % 64 >= 34)).collect();
+        let output = refine(&image, &labels);
+        let middle = 24 * 64;
+        assert_eq!(output[middle + 30..middle + 36], [0, 0, 1, 1, 1, 1]);
+        assert_eq!(&output[..64], &labels[..64]);
+    }
+
+    #[test]
     fn smoothing_drops_a_speckle_but_keeps_a_high_contrast_pole() {
         let image = RgbImage::from_fn(15, 11, |x, _| image::Rgb([if x == 4 { 255 } else { 0 }; 3]));
         let mut labels = vec![0; 15 * 11];
@@ -364,6 +550,14 @@ mod tests {
             assert_eq!(level.dims(), [1, WIDTHS[i], 32 >> i, 32 >> i]);
         }
         assert_eq!(net.encoder.out.forward(levels.last().unwrap().clone()).dims(), [1, CLASSES, 32, 32]);
-        assert_eq!(net.head.forward(Tensor::zeros([6, DESCRIPTOR], &device)).dims(), [6, CLASSES]);
+        assert_eq!(
+            net.head
+                .forward(
+                    Tensor::zeros([6, DESCRIPTOR], &device),
+                    net.head.project(Tensor::zeros([6, dino::DIM], &device))
+                )
+                .dims(),
+            [6, CLASSES]
+        );
     }
 }

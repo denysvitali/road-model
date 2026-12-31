@@ -9,6 +9,8 @@ on:
       - web/**
       - assets/signs/*.svg
       - data/*.model
+      - data/dino.safetensors
+      - docs/DINOv2-LICENSE
       - data/drive2/pictures/*.jpg
       - data/drive2/segments/train/155437.svg
   workflow_dispatch:
@@ -42,6 +44,7 @@ jobs:
           ./wasm-bindgen target/wasm32-unknown-unknown/release/road_model.wasm --target web --no-typescript --out-dir site
           cp web/{index.html,style.css,app.js,worker.js,world.js,mask.js,roundabout.html} site/
           cp data/drive2/segments/train/155437.svg site/
+          cp data/dino.safetensors docs/DINOv2-LICENSE site/
           cp data/drive2/pictures/*.jpg site/frames/
           # All sign graphics travel together, so viewing a scene sends no detected classes.
           for f in assets/signs/*.svg; do

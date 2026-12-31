@@ -174,6 +174,10 @@ function refresh() {
     worker = new Worker("./worker.js", { type: "module" });
     worker.onerror = fail;
     worker.onmessage = ({ data }) => {
+      if (data.progress) {
+        if (data.id === frames[index][0] && mode === "mask") $("status").textContent = data.progress;
+        return;
+      }
       if (data.error) {
         if (data.id === frames[index][0] && data.mask === (mode === "mask")) return fail();
         running = false;
@@ -269,8 +273,11 @@ function syncLink() {
 }
 function compare() {
   const pair = mode === "compare" && $("pair").checked;
-  const manual = maskControls(mode === "mask", frames[index]?.[0]);
-  const split = manual || mode === "split" || (mode === "compare" && !pair);
+  const maskSplit = maskControls(mode === "mask", frames[index]?.[0]);
+  const split = maskSplit || mode === "split" || (mode === "compare" && !pair);
+  $("wipe").setAttribute("aria-label", maskSplit && $("manual").checked
+    ? "Drag to reveal the manual segmentation"
+    : "Drag to reveal the original frame");
   $("stage").classList.toggle("paired", pair);
   $("divider").hidden = $("wipe").hidden = !split;
   $("viewpoint").hidden = mode !== "world";
@@ -286,7 +293,8 @@ function compare() {
   );
 }
 $("wipe").oninput = $("pair").onchange = compare;
-$("manual").onchange = () => {
+$("manual").onchange = $("photoMask").onchange = ({ target }) => {
+  if (target.checked) $(target.id === "manual" ? "photoMask" : "manual").checked = false;
   compare();
   draw();
 };

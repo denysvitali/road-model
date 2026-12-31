@@ -87,6 +87,7 @@
             >Opacity <input id="opacity" type="range" min="0" max="100" value="65" />
             <output id="opacityValue">65%</output></label
           >
+          <label><input id="photoMask" type="checkbox" />Photo / predicted</label>
           <label id="referenceLabel"><input id="manual" type="checkbox" />Manual / predicted</label>
           <button id="zoom" aria-pressed="false">Zoom 3×</button>
           <output id="pixel"></output>
@@ -101,6 +102,10 @@
         </p>
         <div id="maskClasses"></div>
         <button id="saveMask" disabled>Save full mask PNG</button>
+        <p>
+          <a href="https://github.com/denysvitali/road-model/blob/main/docs/segmentation.md">Training and results ↗</a>
+          · <a href="./DINOv2-LICENSE">DINOv2 license</a>
+        </p>
       </aside>
       <aside id="scenePanel">
         <div class="panel">

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="960" viewBox="0 0 640 480">
+  <path data-class="Sky" fill="#92c5ec" d="M0 0H640V480H0Z"/>
+  <path data-class="Trees" fill="#21745b" d="M474 229L508 223Q525 133 601 173L640 134V266H474Z"/>
+  <path data-class="Building" fill="#ab92bf" d="M0 153L188 221 446 220 520 219V229H174V273H0Z"/>
+  <path data-class="Verge" fill="#85c553" d="M221 243L640 244 640 279 219 262Z"/>
+  <path data-class="Road" fill="#434d6c" d="M0 293L251 249 349 247 640 272V480H0Z"/>
+  <path data-class="Sidewalk" fill="#ad86fa" d="M0 272L209 257 170 321 0 325Z"/>
+  <path data-class="Low wall" fill="#ff8150" d="M0 261L154 263 256 252 256 268 166 321 152 303 0 293ZM353 248L640 266V325L353 267Z"/>
+  <path data-class="Road paint" fill="#f5f5e8" d="M0 314L127 333Q169 360 76 454L117 452Q188 356 132 331ZM157 345L232 290 268 269 226 297Z"/>
+  <path data-class="Poles" fill="#32e9e3" d="M408.75 117H411.25L415.25 261H412.75ZM373.15 165H374.85L376.85 254H375.15ZM48 166H50L49 262H47ZM23 128H25L24 191H22ZM162 230H166L164 313H160ZM75 233H77L77 264H75ZM363 229H365L365 258H363ZM627 198H629L629 269H627Z"/>
+  <path data-class="Fixtures" fill="#372d51" d="M402 100H418V119H402ZM369 165H377V175H369Z"/>
+  <path data-class="Bollards" fill="#ff493b" d="M154 253L169 252 170 280 153 281Z"/>
+  <path data-class="Sign backs" fill="#946b53" d="M8 155L18 143 29 146 40 165 40 186 17 188Z"/>
+  <path data-class="Signs" fill="#ff4f88" d="M146 227a15 15 0 1 1 30 0a15 15 0 1 1 -30 0ZM63 232a13 13 0 1 1 26 0a13 13 0 1 1 -26 0ZM389 232a4 4 0 1 1 8 0a4 4 0 1 1 -8 0Z"/>
+  <path data-class="Signs" fill="#ff4f88" d="M355 226H369V242H355Z"/>
+  <path data-class="Vehicles" fill="#407dff" d="M 272 310L 274 276L 281 266L 291 242L 300 237L 342 237L 352 241L 364 270L 369 277L 368 317L 362 321L 351 321L 347 313L 292 313L 289 321L 276 321Z"/>
+  <path data-class="Camera car" fill="#171f33" d="M0 449Q320 475 640 449V480H0Z"/>
+</svg>

@@ -27,6 +27,7 @@ export function maskControls(active, id) {
   $("referenceLabel").hidden = id !== 155437;
   if (id !== 155437) $("manual").checked = false;
   const manual = active && $("manual").checked;
+  const split = manual || (active && $("photoMask").checked);
   if (!active) {
     $("saveMask").onclick =
       $("overlay").onclick =
@@ -35,18 +36,18 @@ export function maskControls(active, id) {
         null;
     $("maskClasses").replaceChildren();
   }
-  if (manual || !active || id !== current) zoom(false);
+  if (split || !active || id !== current) zoom(false);
   current = id;
-  $("zoom").hidden = manual;
-  $("overlay").style.cursor = active && !manual ? "crosshair" : "";
+  $("zoom").hidden = split;
+  $("overlay").style.cursor = active && !split ? "crosshair" : "";
   $("reference").hidden = !manual;
   if (manual && !$("reference").src) $("reference").src = "./155437.svg";
-  $("opacityLabel").hidden = manual;
+  $("opacityLabel").hidden = split;
   $("splitName").textContent =
     typeof id !== "number" ? "Local frame" : heldOut.has(id) ? "Held out" : "Training example";
-  if (active && !manual) opacity();
+  if (active && !split) opacity();
   else $("overlay").style.opacity = 1;
-  return manual;
+  return split;
 }
 
 function download(image, id) {
@@ -67,7 +68,7 @@ export function displayMask(ctx, entry) {
   const list = $("maskClasses");
   list.replaceChildren();
   $("pixel").value = "";
-  $("saveMask").disabled = $("manual").disabled = $("zoom").disabled = !entry;
+  $("saveMask").disabled = $("manual").disabled = $("photoMask").disabled = $("zoom").disabled = !entry;
   $("saveMask").onclick =
     $("overlay").onclick =
     $("overlay").onpointermove =

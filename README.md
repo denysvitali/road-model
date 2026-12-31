@@ -19,15 +19,17 @@ Click a picture to open that frame. Green boxes show signs, cyan shows lines and
 
 ### Segment a frame
 
-[Try the learned mask on the roundabout](https://denysvitali.github.io/road-model/#155437/mask) or [try a held-out crossing](https://denysvitali.github.io/road-model/#514326/mask). **Mask** predicts a class for every pixel. Adjust opacity, tap the picture to zoom, pick a class to isolate it, or save the complete colour PNG. **Open JPEG** works locally with a 1280 × 960 frame.
+Open the [held-out crossing](https://denysvitali.github.io/road-model/#514326/mask), select **Photo / predicted** and drag the divider. **Mask** predicts one of 21 classes for every pixel, including poles, bollards, signs, vehicles, curbs, walls and guardrails. You can also adjust opacity, zoom in, isolate a class or save the complete colour PNG.
 
 | Roundabout · training example | Crossing · held out |
 | --- | --- |
 | [![Roundabout prediction](docs/examples/roundabout-mask.png)](https://denysvitali.github.io/road-model/#155437/mask) | [![Crossing prediction](docs/examples/crossing-mask.png)](https://denysvitali.github.io/road-model/#514326/mask) |
 
-The roundabout is a training example. Select **Manual / predicted** to compare the [hand-drawn reference](https://denysvitali.github.io/road-model/roundabout.html) on the left with the model on the right. The 21 classes include bollards, poles, signs, vehicles, curbs, walls and guardrails. Touching objects of the same class can merge. **Detections** reads individual signs and **3D** still uses its own geometry estimates. [Training and held-out results](docs/segmentation.md)
+On the [roundabout](https://denysvitali.github.io/road-model/#155437/mask), **Manual / predicted** shows the [hand-drawn reference](https://denysvitali.github.io/road-model/roundabout.html) on the left and the prediction on the right. The model trained on this image. It still merges the three signs and misses parts of thin poles. **Detections** reads individual signs and **3D** uses its own geometry estimates.
 
-This first model overfits its 16 training frames. On three held-out images, pixel accuracy is 82.74% and mean IoU is 25.50%. Road and sky are easiest. Thin objects and curbs remain unreliable.
+The model now combines features learned from 40 annotated frames with [DINOv2](https://huggingface.co/facebook/dinov2-with-registers-small). On the three public held-out images, mean IoU rose from 25.50% to 42.07% and pixel accuracy from 82.74% to 87.17%. [See results on all ten held-out frames across three drives](docs/segmentation.md#results).
+
+The first time you choose **Mask**, the browser downloads 24.7 MB of additional weights. **Open JPEG** processes a 1280 × 960 frame on your device. Images stay local.
 
 ### Compare the photo and the 3D scene
 

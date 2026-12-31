@@ -63,10 +63,12 @@ enum Command {
     /// First stage: learn segmentation features from crops of the training frames.
     TrainEncoder {
         output: PathBuf,
+        /// Repeat for multiple drives. Video-only drives need --include-video.
         #[arg(long, default_value = "data/drive2")]
-        drive: PathBuf,
+        drive: Vec<PathBuf>,
         #[arg(long, default_value_t = 18.0)]
         minutes: f64,
+        /// A crop network checkpoint or a complete segmentation model.
         #[arg(long)]
         from: Option<PathBuf>,
         #[arg(long, default_value_t = 0.003)]
@@ -79,8 +81,9 @@ enum Command {
     TrainSegment {
         encoder: PathBuf,
         output: PathBuf,
+        /// Repeat for multiple drives. Video-only drives need --include-video.
         #[arg(long, default_value = "data/drive2")]
-        drive: PathBuf,
+        drive: Vec<PathBuf>,
         #[arg(long, default_value_t = 3.0)]
         minutes: f64,
         /// Also decode the labels in segments/extra from the private video.
@@ -95,6 +98,9 @@ enum Command {
         /// Report fit on training images instead.
         #[arg(long)]
         train: bool,
+        /// Read labelled frames without public JPEGs from video.mp4.
+        #[arg(long)]
+        include_video: bool,
     },
     /// Extract a local 3D scene in metres from a calibrated 1280 x 960 JPEG.
     Scene {
@@ -255,7 +261,9 @@ fn main() -> Result<()> {
             let time = Duration::try_from_secs_f64(minutes * 60.0)?;
             segment::train(&drive, &encoder, &output, time, include_video)?;
         }
-        Command::EvaluateSegment { drive, model, train } => segment::evaluate(&model, &drive, train)?,
+        Command::EvaluateSegment { drive, model, train, include_video } => {
+            segment::evaluate(&model, &drive, train, include_video)?;
+        }
         Command::Scene { frame, output, models } => {
             let image = image::open(frame)?.into_rgb8();
             let device = Device::flex();

@@ -10,6 +10,7 @@
 !/data/judge.model
 !/data/paint.model
 !/data/segment.model
+!/data/dino.safetensors
 # The labels of all drives are public. They hold pixels and times, no places.
 !/data/drive[1-5]/
 /data/drive[1-5]/*
@@ -22,7 +23,7 @@
 !/data/drive2/pictures/
 !/data/drive2/signs/
 # Only pixel annotations, including those without a public JPEG.
-!/data/drive2/segments/
-/data/drive2/segments/**
-!/data/drive2/segments/*/
-!/data/drive2/segments/*/*.svg
+!/data/drive[1-5]/segments/
+/data/drive[1-5]/segments/**
+!/data/drive[1-5]/segments/*/
+!/data/drive[1-5]/segments/*/*.svg

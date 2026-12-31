@@ -32,6 +32,7 @@ pub struct Detector {
     judge: Judge,
     paint: Reader,
     segmenter: segment::Segmenter,
+    context: Option<segment::Dino>,
 }
 
 fn record(bytes: &[u8]) -> Result<ModuleRecord, JsError> {
@@ -48,6 +49,7 @@ impl Detector {
             judge: Judge::new(&device).load_record(record(include_bytes!("../data/judge.model"))?),
             paint: Reader::new(&device).load_record(record(include_bytes!("../data/paint.model"))?),
             segmenter: segment::Segmenter::new(&device).load_record(record(include_bytes!("../data/segment.model"))?),
+            context: None,
         })
     }
 
@@ -55,9 +57,16 @@ impl Detector {
         Ok(serde_json::to_string(&segment::PALETTE)?)
     }
 
+    /// Loaded on demand so signs, markings and 3D keep their original download size.
+    pub fn load_context(&mut self, weights: &[u8]) -> Result<(), JsError> {
+        self.context = Some(segment::Dino::load(weights, &Device::flex()).map_err(|e| JsError::new(&e.to_string()))?);
+        Ok(())
+    }
+
     pub fn segment(&self, jpeg: &[u8]) -> Result<Vec<u8>, JsError> {
         let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)?.into_rgb8();
-        self.segmenter.segment(&image, &Device::flex()).map_err(|e| JsError::new(&e.to_string()))
+        let context = self.context.as_ref().ok_or_else(|| JsError::new("Missing context encoder"))?;
+        self.segmenter.segment(&image, context, &Device::flex()).map_err(|e| JsError::new(&e.to_string()))
     }
 
     pub fn detect(&self, jpeg: &[u8]) -> Result<String, JsError> {

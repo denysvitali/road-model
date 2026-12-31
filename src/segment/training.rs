@@ -45,7 +45,9 @@ fn rasterize(svg: &str) -> Result<Vec<u8>> {
         .collect()
 }
 
-const MAX_VIEWS: usize = 32;
+// Per view: 40 MiB of local features, 1.8 MiB of context, the example
+// and the class index. Leave room for attention and training below 3 GB.
+const MAX_VIEWS: usize = 40;
 
 fn masks(dir: &Path) -> Result<BTreeMap<u64, PathBuf>> {
     let mut masks = BTreeMap::new();
@@ -77,53 +79,73 @@ fn outside_test(ms: u64, stretches: &[[f64; 2]]) -> bool {
     !stretches.iter().any(|[a, b]| (a - MARGIN..=b + MARGIN).contains(&time))
 }
 
-fn examples(drive: &Path, train: bool, include_video: bool) -> Result<Vec<Example>> {
-    let root = drive.join("segments");
-    let pictures = masks(&root.join(if train { "train" } else { "test" }))?;
-    let mut extra = if include_video { masks(&root.join("extra"))? } else { BTreeMap::new() };
-    let count = pictures.len() + extra.len();
-    ensure!(count <= MAX_VIEWS, "too many frames for the feature cache budget");
-    if train {
-        let mut reserved = Labels::read(&drive.join("labels.json"))?.stretches;
-        if root.join("test").exists() {
-            // Only filenames, never test pixels or annotations.
-            for &ms in masks(&root.join("test"))?.keys() {
-                reserved.push([ms as f64 / 1000.; 2]);
+fn examples(drives: &[PathBuf], train: bool, include_video: bool) -> Result<Vec<Example>> {
+    let mut result = Vec::new();
+    for (i, drive) in drives.iter().enumerate() {
+        for previous in &drives[..i] {
+            ensure!(drive.canonicalize()? != previous.canonicalize()?, "duplicate drive");
+        }
+        let root = drive.join("segments");
+        let split = root.join(if train { "train" } else { "test" });
+        let mut pictures = if train && !split.exists() { BTreeMap::new() } else { masks(&split)? };
+        let mut extra = BTreeMap::new();
+        if train {
+            if include_video && root.join("extra").exists() {
+                extra = masks(&root.join("extra"))?;
             }
+            let mut reserved = Labels::read(&drive.join("labels.json"))?.stretches;
+            if root.join("test").exists() {
+                // Only filenames, never test pixels or annotations.
+                for &ms in masks(&root.join("test"))?.keys() {
+                    reserved.push([ms as f64 / 1000.; 2]);
+                }
+            }
+            ensure!(!reserved.is_empty(), "missing test stretches");
+            for &ms in pictures.keys().chain(extra.keys()) {
+                ensure!(outside_test(ms, &reserved), "{ms} near test stretch in {}", drive.display());
+                ensure!(!(pictures.contains_key(&ms) && extra.contains_key(&ms)), "duplicate training frame at {ms}");
+            }
+        } else if include_video {
+            pictures.retain(|&ms, path| {
+                if drive.join("pictures").join(format!("{ms}.jpg")).exists() {
+                    true
+                } else {
+                    extra.insert(ms, path.clone());
+                    false
+                }
+            });
         }
-        ensure!(!reserved.is_empty(), "missing test stretches");
-        for &ms in pictures.keys().chain(extra.keys()) {
-            ensure!(outside_test(ms, &reserved), "{ms} near test stretch");
-            ensure!(!(pictures.contains_key(&ms) && extra.contains_key(&ms)), "duplicate training frame at {ms}");
+        let count = pictures.len() + extra.len();
+        ensure!(count > 0, "no frames in {}. For video labels use --include-video", split.display());
+        ensure!(result.len() + count <= MAX_VIEWS, "too many frames for the feature cache budget");
+        for (ms, path) in pictures {
+            let image = image::open(drive.join("pictures").join(format!("{ms}.jpg")))
+                .with_context(|| format!("read {ms}.jpg. For video labels use --include-video"))?
+                .into_rgb8();
+            result.push(example(ms, image, &path)?);
+        }
+        if !extra.is_empty() {
+            let wanted: Vec<_> = extra.keys().copied().collect();
+            video::read_frames(
+                &drive.join("video.mp4"),
+                |time| wanted.binary_search(&video::millis(time)).is_ok(),
+                |time, image| {
+                    let ms = video::millis(time);
+                    let path = extra.remove(&ms).context("duplicate keyframe")?;
+                    result.push(example(ms, image, &path)?);
+                    Ok(())
+                },
+            )?;
+            ensure!(extra.is_empty(), "video missing {} frames", extra.len());
         }
     }
-    let mut result = Vec::with_capacity(count);
-    for (ms, path) in pictures {
-        let image = image::open(drive.join("pictures").join(format!("{ms}.jpg")))?.into_rgb8();
-        result.push(example(ms, image, &path)?);
-    }
-    if include_video {
-        let wanted: Vec<_> = extra.keys().copied().collect();
-        video::read_frames(
-            &drive.join("video.mp4"),
-            |time| wanted.binary_search(&video::millis(time)).is_ok(),
-            |time, image| {
-                let ms = video::millis(time);
-                let path = extra.remove(&ms).context("duplicate keyframe")?;
-                result.push(example(ms, image, &path)?);
-                Ok(())
-            },
-        )?;
-        ensure!(extra.is_empty(), "video missing {} frames", extra.len());
-    }
+    ensure!(!result.is_empty(), "no drives supplied");
     Ok(result)
 }
+
 const WIDTH: usize = 96;
 const HEIGHT: usize = 80;
 const CELLS: usize = WIDTH * HEIGHT;
-
-// More weight on sparse labels, capped to limit the influence of uncertain outlines.
-const WEIGHT: [f32; CLASSES] = [1., 1., 1.3, 2., 2., 3., 3., 3., 5., 3., 4., 6., 6., 5., 6., 4., 7., 5., 5., 2., 3.];
 
 pub struct Batch {
     size: usize,
@@ -214,11 +236,27 @@ impl Learner for Encoder {
 }
 
 fn load(path: &Path, device: &Device) -> Result<Segmenter> {
-    Ok(Segmenter::new(device).load_record(ModuleRecord::load(path)?))
+    Ok(Segmenter::new(device).try_load_record(ModuleRecord::load(path)?)?)
+}
+
+// The published model contains a nested encoder. Only this part transfers
+// across changes to the classifier.
+#[derive(Module, Debug)]
+struct Backbone {
+    encoder: Encoder,
+}
+
+fn checkpoint(path: &Path, device: &Device) -> Result<Encoder> {
+    let encoder = Encoder::new(device);
+    let record = ModuleRecord::load(path)?;
+    if let Ok(found) = encoder.clone().try_load_record(record) {
+        return Ok(found);
+    }
+    Ok(Backbone { encoder }.try_load_record(ModuleRecord::load(path)?.allow_unused(true))?.encoder)
 }
 
 pub fn train_encoder(
-    drive: &Path,
+    drive: &[PathBuf],
     from: Option<&Path>,
     output: &Path,
     time: Duration,
@@ -229,7 +267,7 @@ pub fn train_encoder(
     ensure!(!output.exists(), "train into a new file");
     let device = Device::flex().autodiff();
     let model = match from {
-        Some(path) => Encoder::new(&device).load_record(ModuleRecord::load(path)?),
+        Some(path) => checkpoint(path, &device)?,
         None => Encoder::new(&device),
     };
     let data = examples(drive, true, include_video)?;
@@ -242,39 +280,61 @@ pub fn train_encoder(
 /// normalisation at training and inference. Sample rare classes more often.
 struct Points {
     grids: Vec<Pyramid>,
-    by_class: [Vec<(usize, usize)>; CLASSES],
+    context: Vec<Vec<f32>>,
+    by_class: [Vec<u32>; CLASSES],
     cumulative: [f32; CLASSES],
 }
 
 impl Points {
-    fn new(encoder: &Encoder, examples: &[Example], device: &Device) -> Self {
-        let mut grids = Vec::new();
+    fn new(encoder: &Encoder, examples: &[Example], device: &Device) -> Result<Self> {
+        let views = (MAX_VIEWS / examples.len()).clamp(1, 2);
+        let count = examples.len() * views;
+        let mut grids = Vec::with_capacity(count);
+        let mut context = Vec::with_capacity(count);
         let mut by_class: [Vec<_>; CLASSES] = std::array::from_fn(|_| Vec::new());
         let mut rng = Rng::with_seed(9);
-        let views = (MAX_VIEWS / examples.len()).clamp(1, 3);
+        // Encode the coarse grids first, so attention scratch space never
+        // competes with the full-resolution feature cache.
+        let dino = pretrained(device)?;
+        let threads = std::thread::available_parallelism()?.get().min(4);
+        for chunk in examples.chunks(threads) {
+            std::thread::scope(|scope| {
+                let handles = chunk
+                    .iter()
+                    .map(|example| {
+                        let dino = &dino;
+                        scope.spawn(move || {
+                            let mut result = vec![dino.encode(&example.image)];
+                            if views == 2 {
+                                result.push(dino.encode(&image::imageops::flip_horizontal(&example.image)));
+                            }
+                            result
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                for handle in handles {
+                    context.extend(handle.join().expect("context encoder"));
+                }
+            });
+            println!("Encoded {}/{count} context grids", context.len());
+        }
+        drop(dino);
         for e in examples {
             for view in 0..views {
-                let (dx, dy, gain, bias) = if view == 0 {
-                    (0, 0, 1., 0.)
-                } else {
-                    (rng.i32(-9..10), rng.i32(-5..6), 0.86 + rng.f32() * 0.28, rng.f32() * 24. - 12.)
-                };
                 let pixels = sample(
                     &e.image,
                     W,
                     H,
                     |x, y| {
-                        let x = if view == 1 { W - x - 1 } else { x };
-                        let x = ((x * 2) as i32 + dx).clamp(0, (W * 2 - 2) as i32);
-                        let y = ((y * 2) as i32 + dy).clamp(0, (H * 2 - 2) as i32);
-                        (x as usize, y as usize)
+                        let x = if view == 1 { W - 1 - x } else { x };
+                        (x * 2, y * 2)
                     },
-                    |rgb| rgb.map(|v| (gain * v + bias).clamp(0., 255.)),
+                    |rgb| rgb,
                 );
                 for (i, p) in pixels.iter().enumerate() {
                     let offset = rng.usize(0..2) + 2 * W * rng.usize(0..2);
                     let class = e.labels[p.y * 2 * W + p.x + offset];
-                    by_class[class as usize].push((grids.len(), i));
+                    by_class[class as usize].push((grids.len() * W * H + i) as u32);
                 }
                 grids.push(encoder.encode(&pixels, device));
             }
@@ -284,51 +344,60 @@ impl Points {
             total += (by_class[i].len() as f32).powf(0.6);
             total
         });
-        Self { grids, by_class, cumulative }
+        Ok(Self { grids, context, by_class, cumulative })
     }
 
-    fn batch(&self, rng: &mut Rng, size: usize) -> (Vec<f32>, Vec<f32>) {
+    fn batch(&self, rng: &mut Rng, size: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
         let mut x = vec![0.; size * DESCRIPTOR];
+        let mut context = vec![0.; size * dino::DIM];
         let mut y = vec![0.; size * CLASSES];
         for (i, row) in x.as_chunks_mut::<DESCRIPTOR>().0.iter_mut().enumerate() {
             let p = rng.f32() * self.cumulative[CLASSES - 1];
             let class = self.cumulative.partition_point(|&v| v <= p);
             let pool = &self.by_class[class];
-            let (grid, index) = pool[rng.usize(..pool.len())];
+            let point = pool[rng.usize(..pool.len())] as usize;
+            let (grid, index) = (point / (W * H), point % (W * H));
+            // Sometimes withhold the whole patch descriptor so the local features
+            // also have to explain the label, even inside a coarse region.
+            if rng.f32() >= 0.15 {
+                interpolate(&self.context[grid], &mut context[i * dino::DIM..][..dino::DIM], index, dino::LEVEL);
+            }
             self.grids[grid].describe(index, row);
             y[i * CLASSES + class] = 1.;
         }
-        (x, y)
+        (x, context, y)
     }
 }
 
 impl Learner for Head {
-    type Batch = (Vec<f32>, Vec<f32>);
+    type Batch = (Vec<f32>, Vec<f32>, Vec<f32>);
     const BATCH: usize = 1024;
 
-    fn loss(&self, (x, y): Self::Batch, device: &Device) -> Tensor<1> {
+    fn loss(&self, (x, context, y): Self::Batch, device: &Device) -> Tensor<1> {
         let size = x.len() / DESCRIPTOR;
         let input = Tensor::from_data(TensorData::new(x, [size, DESCRIPTOR]), device);
         let truth = Tensor::from_data(TensorData::new(y, [size, CLASSES]), device);
-        (log_softmax(self.forward(input), 1) * truth).sum() / -(size as f32)
+        let scene = Tensor::from_data(TensorData::new(context, [size, dino::DIM]), device);
+        (log_softmax(self.forward(input, self.project(scene)), 1) * truth).sum() / -(size as f32)
     }
 }
 
-pub fn train(drive: &Path, checkpoint: &Path, output: &Path, time: Duration, include_video: bool) -> Result<()> {
+pub fn train(drive: &[PathBuf], base: &Path, output: &Path, time: Duration, include_video: bool) -> Result<()> {
     ensure!(!time.is_zero(), "expected a positive duration");
     ensure!(!output.exists(), "train into a new file");
     let device = Device::flex();
-    let encoder = Encoder::new(&device).load_record(ModuleRecord::load(checkpoint)?);
+    let encoder = checkpoint(base, &device)?;
     let examples = examples(drive, true, include_video)?;
     println!("Encoding {} training frames", examples.len());
-    let points = Points::new(&encoder, &examples, &device);
+    let points = Points::new(&encoder, &examples, &device)?;
+    drop(examples);
     let head = Head::new(&device.autodiff());
     let mut rng = Rng::with_seed(84);
     optimise_with(
         head,
         move |size| points.batch(&mut rng, size),
         time,
-        0.003,
+        0.002,
         |head| {
             Segmenter { encoder: encoder.clone(), head }.into_record().save(output)?;
             Ok(())
@@ -336,9 +405,14 @@ pub fn train(drive: &Path, checkpoint: &Path, output: &Path, time: Duration, inc
     )
 }
 
+fn pretrained(device: &Device) -> Result<Dino> {
+    let file = "data/dino.safetensors";
+    Dino::load(&fs::read(file).with_context(|| format!("read {file}"))?, device)
+}
+
 pub fn predict(model: &Path, frame: &Path, output: &Path) -> Result<()> {
     let device = Device::flex();
-    let labels = load(model, &device)?.segment(&image::open(frame)?.into_rgb8(), &device)?;
+    let labels = load(model, &device)?.segment(&image::open(frame)?.into_rgb8(), &pretrained(&device)?, &device)?;
     let mut map = tiny_skia::Pixmap::new(camera::SIZE.0, camera::SIZE.1).context("empty mask")?;
     for (p, id) in map.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(labels) {
         p[..3].copy_from_slice(&PALETTE[id as usize].1.to_be_bytes()[1..]);
@@ -375,13 +449,14 @@ impl Scores {
     }
 }
 
-pub fn evaluate(model: &Path, drive: &Path, train: bool) -> Result<()> {
+pub fn evaluate(model: &Path, drive: &Path, train: bool, include_video: bool) -> Result<()> {
     let device = Device::flex();
     let net = load(model, &device)?;
+    let dino = pretrained(&device)?;
     let mut scores = Scores::default();
     println!("{}", if train { "Training fit" } else { "Held out" });
-    for example in examples(drive, train, false)? {
-        let labels = net.segment(&example.image, &device)?;
+    for example in examples(&[drive.to_owned()], train, include_video)? {
+        let labels = net.segment(&example.image, &dino, &device)?;
         let hits = scores.add(&example.labels, &labels);
         println!("{} accuracy {:.2}%", example.ms, 100. * hits as f64 / labels.len() as f64);
     }
