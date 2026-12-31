@@ -15,6 +15,9 @@ use crate::paint::{COARSE, Paint, Reader};
 use crate::roadside::{self, Structure};
 use crate::segment::SIGN;
 
+const W: usize = camera::SIZE.0 as usize;
+const H: usize = camera::SIZE.1 as usize;
+
 #[derive(Serialize)]
 pub struct Scene {
     camera: Camera,
@@ -43,6 +46,9 @@ struct Sign {
     height: f64,
     depth_error: f64,
     wall_limited: bool,
+    /// Index of the uppermost face among signs on a shared support.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stack: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plate: Option<Plate>,
 }
@@ -55,6 +61,19 @@ struct Plate {
     width: f64,
     height: f64,
     depth_error: f64,
+}
+
+impl Plate {
+    fn new(pixels: PixelBox, depth: f64, depth_error: f64) -> Self {
+        let [x, y, w, h] = pixels;
+        Self {
+            pixels,
+            centre: camera::at_depth([x + w / 2., y + h / 2.], depth),
+            width: camera::length(w, depth),
+            height: camera::length(h, depth),
+            depth_error,
+        }
+    }
 }
 
 impl Sign {
@@ -73,20 +92,23 @@ impl Sign {
             height,
             depth_error: z * noise.hypot(2.0 / h),
             wall_limited: false,
+            stack: None,
             plate: None,
         }
     }
 
-    /// Look below the face for a separate, wide and nearly solid sign region.
-    fn panel(&self, labels: &[u8]) -> Option<Plate> {
-        const W: usize = camera::SIZE.0 as usize;
-        const H: usize = camera::SIZE.1 as usize;
+    /// Require agreement between mask and detector at the centre of the face.
+    fn anchor(&self, labels: &[u8]) -> Option<(usize, usize)> {
         let [x, y, w, h] = self.pixels;
         let u = (x + w / 2.) as usize;
         let v = (y + h / 2.) as usize;
-        if self.score < 0.8 || w < 18. || u >= W || v >= H || labels[v * W + u] != SIGN {
-            return None;
-        }
+        (self.score >= 0.8 && w >= 18. && u < W && v < H && labels[v * W + u] == SIGN).then_some((u, v))
+    }
+
+    /// Look below the face for a separate, wide and nearly solid sign region.
+    fn panel(&self, labels: &[u8]) -> Option<Plate> {
+        let (u, v) = self.anchor(labels)?;
+        let [_, y, w, h] = self.pixels;
         let gap = (v..H).find(|&j| labels[j * W + u] != SIGN)?;
         if (gap as f64 - y - h).abs() > h * 0.25 {
             return None;
@@ -110,14 +132,29 @@ impl Sign {
         if (count as f64) < 0.85 * width * height {
             return None;
         }
-        let z = self.centre[2];
-        Some(Plate {
-            pixels: [left as f64, top as f64, width, height],
-            centre: camera::at_depth([cx, top as f64 + height / 2.], z),
-            width: camera::length(width, z),
-            height: camera::length(height, z),
-            depth_error: self.depth_error,
-        })
+        Some(Plate::new([left as f64, top as f64, width, height], self.centre[2], self.depth_error))
+    }
+
+    fn immediately_above(&self, lower: &Self) -> bool {
+        let [x, y, w, h] = self.pixels;
+        let [l, t, width, _] = lower.pixels;
+        let bottom = self.plate.as_ref().map_or(y + h, |p| p.pixels[1] + p.pixels[3]);
+        let size = w.min(width);
+        size >= 0.75 * w.max(width)
+            && (x + w / 2. - l - width / 2.).abs() < 0.12 * size
+            && (t - bottom).abs() < 0.15 * size
+            && (self.centre[2] - lower.centre[2]).abs() <= self.depth_error.min(lower.depth_error)
+    }
+
+    fn place_at(&mut self, depth: f64) {
+        let [x, y, w, h] = self.pixels;
+        self.depth_error = self.depth_error.hypot(self.centre[2] - depth);
+        self.centre = camera::at_depth([x + w / 2., y + h / 2.], depth);
+        self.width = camera::length(w, depth);
+        self.height = camera::length(h, depth);
+        if let Some(plate) = &mut self.plate {
+            *plate = Plate::new(plate.pixels, depth, self.depth_error);
+        }
     }
 
     /// A visible board should not sit behind an opaque wall. Intersect rays through
@@ -144,10 +181,31 @@ impl Sign {
         }
         if depth < prior {
             self.wall_limited = true;
-            self.depth_error = self.depth_error.hypot(prior - depth);
-            self.centre = camera::at_depth([x + w / 2., y + h / 2.], depth);
-            self.width = camera::length(w, depth);
-            self.height = camera::length(h, depth);
+            self.place_at(depth);
+        }
+    }
+}
+
+/// Adjacent faces of one assembly should remain together as the viewer moves.
+/// Use the nearest compatible depth so no face moves back through a wall.
+fn stacks(signs: &mut [Sign], labels: &[u8]) {
+    let mut candidates: Vec<_> = (0..signs.len())
+        .filter(|&i| !matches!(signs[i].kind, None | Some("direction")) && signs[i].anchor(labels).is_some())
+        .collect();
+    candidates.sort_by(|&a, &b| signs[b].pixels[1].total_cmp(&signs[a].pixels[1]));
+    while let Some(top) = candidates.pop() {
+        let mut group = vec![top];
+        let mut above = top;
+        while let Some(next) = candidates.iter().rposition(|&i| signs[above].immediately_above(&signs[i])) {
+            above = candidates.remove(next);
+            group.push(above);
+        }
+        if group.len() > 1 {
+            let depth = group.iter().map(|&i| signs[i].centre[2]).fold(f64::INFINITY, f64::min);
+            for i in group {
+                signs[i].stack = Some(top);
+                signs[i].place_at(depth);
+            }
         }
     }
 }
@@ -193,6 +251,7 @@ pub fn extract(
                 .panel(labels)
                 .filter(|p| !signs.iter().any(|s| s.score >= 0.5 && overlap(&p.pixels, &s.pixels) > 0.4));
         }
+        stacks(&mut signs, labels);
     }
     let mut markings = BTreeMap::new();
     for (i, kind) in cells.into_iter().enumerate() {
@@ -212,6 +271,34 @@ pub fn extract(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stacked_faces_share_depth_across_a_plate_and_keep_their_projection() {
+        let mut mask = vec![0; W * H];
+        for y in 80..180 {
+            if !matches!(y, 120 | 136) {
+                mask[y * W + 50..y * W + 90].fill(SIGN);
+            }
+        }
+        let make = |x, y, h| Sign::new([x, y, 40., h], 0.95, kinds::find("yield"));
+        let mut faces = [make(50., 137., 43.), make(50., 80., 40.), make(50., 180., 40.)];
+        faces[1].plate = faces[1].panel(&mask);
+        let prior_error = faces[1].depth_error;
+        assert!(!faces[1].immediately_above(&make(65., 137., 43.)));
+        assert!(!faces[1].immediately_above(&make(50., 137., 24.)));
+        stacks(&mut faces, &mask);
+        assert_eq!(faces[0].stack, Some(1));
+        assert_eq!(faces[1].stack, Some(1));
+        assert!(faces[2].stack.is_none());
+        let z = faces[0].centre[2];
+        assert_eq!(faces[1].centre[2], z);
+        assert!(faces[1].depth_error > prior_error);
+        assert!((faces[1].height * camera::FOCAL / z - 40.).abs() < 1e-8);
+        let plate = faces[1].plate.as_ref().unwrap();
+        assert_eq!(plate.centre[2], z);
+        assert_eq!(plate.depth_error, faces[1].depth_error);
+        assert!((plate.height * camera::FOCAL / z - 15.).abs() < 1e-8);
+    }
 
     #[test]
     fn additional_panel_needs_a_gap_and_a_wide_face() {

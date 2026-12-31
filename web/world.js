@@ -228,9 +228,11 @@ export function render(ctx, camera, markings, structures, signs, offset, lift, r
     height: h,
     kind,
     plate,
+    stack,
   } of signs) {
-    // Supports are illustrative. Overhead boards do not imply a post in the traffic lane.
-    if (kind !== "direction" && y > h / 2 && y - h / 2 < 4.0) {
+    // Only the highest visible face in a stack needs an illustrative post.
+    const supported = stack !== undefined && signs.some((s) => s.stack === stack && s.centre[1] > y);
+    if (!supported && kind !== "direction" && y > h / 2 && y - h / 2 < 4.0) {
       const base = [x, 0, z + 0.07];
       shadow(base, 0.05, y);
       post(base, 0.075, y);
