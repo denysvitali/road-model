@@ -1,0 +1,172 @@
+//! One camera-local scene. Coordinates are metres right, up from the road, and ahead.
+
+use std::collections::BTreeMap;
+
+use burn::tensor::Device;
+use image::RgbImage;
+use serde::Serialize;
+
+use crate::camera::{self, PixelBox};
+use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, View, place};
+use crate::judge::{Crop, Judge, verdict};
+use crate::kinds;
+use crate::model::{Finder, overlap};
+use crate::paint::{COARSE, Paint, Reader};
+use crate::roadside::{self, Structure};
+
+#[derive(Serialize)]
+pub struct Scene {
+    camera: Camera,
+    signs: Vec<Sign>,
+    structures: Vec<Structure>,
+    /// Opposite corners of paint cells [left, far, right, near] on the road.
+    markings: BTreeMap<&'static str, Vec<[f64; 4]>>,
+}
+
+#[derive(Serialize)]
+struct Camera {
+    centre: [f64; 2],
+    focal: f64,
+    height: f64,
+    size: (u32, u32),
+}
+
+#[derive(Serialize)]
+struct Sign {
+    pixels: PixelBox,
+    score: f32,
+    kind: Option<&'static str>,
+    centre: [f64; 3],
+    width: f64,
+    height: f64,
+    depth_error: f64,
+    wall_limited: bool,
+}
+
+impl Sign {
+    fn new(pixels: PixelBox, score: f32, kind: Option<kinds::Kind>) -> Self {
+        let [x, y, w, h] = pixels;
+        // Depth from apparent size. The size prior is much less certain for direction boards.
+        let (height, noise) = kinds::height(kind);
+        let z = camera::FOCAL * height / h;
+        let centre = camera::at_depth([x + w / 2.0, y + h / 2.0], z);
+        Self {
+            pixels,
+            score,
+            kind: kind.map(|i| kinds::KINDS[i]),
+            centre,
+            width: camera::length(w, z),
+            height,
+            depth_error: z * noise.hypot(2.0 / h),
+            wall_limited: false,
+        }
+    }
+
+    /// A visible board should not sit behind an opaque wall. Intersect rays through
+    /// the lower part of its face with each wall, leaving clearance for thickness.
+    fn keep_visible(&mut self, structures: &[Structure]) {
+        let [x, y, w, h] = self.pixels;
+        let prior = self.centre[2];
+        let mut depth = prior;
+        for wall in structures.iter().filter(|s| s.kind == roadside::Kind::Wall) {
+            let [[ax, _, az], [bx, _, bz]] = wall.base;
+            for u in [x, x + w / 2., x + w] {
+                let slope = (u - camera::CENTRE[0]) / camera::FOCAL;
+                let a = ax - slope * az;
+                let b = bx - slope * bz;
+                let t = a / (a - b);
+                if !(0.0..=1.0).contains(&t) {
+                    continue;
+                }
+                let hit = az + t * (bz - az);
+                if (0.0..=wall.height).contains(&camera::height(y + 0.75 * h, hit)) {
+                    depth = depth.min(hit * 0.94);
+                }
+            }
+        }
+        if depth < prior {
+            self.wall_limited = true;
+            self.depth_error = self.depth_error.hypot(prior - depth);
+            self.centre = camera::at_depth([x + w / 2., y + h / 2.], depth);
+            self.width = camera::length(w, depth);
+            self.height = camera::length(h, depth);
+        }
+    }
+}
+
+fn painted(cells: &[Paint], x: i32, y: i32) -> bool {
+    let Some([right, _, ahead]) = camera::contact([x as f64, y as f64]) else { return false };
+    let row = (ROWS as f64 - (ahead - NEAR) / ROW).floor() as i32;
+    let col = (right / COLUMN + COLUMNS as f64 / 2.0).floor() as i32;
+    (0..ROWS as i32).contains(&row)
+        && (0..COLUMNS as i32).contains(&col)
+        && cells[row as usize / COARSE * (COLUMNS / COARSE) + col as usize / COARSE] != Paint::Nothing
+}
+
+pub fn extract(image: &RgbImage, finder: &Finder, judge: &Judge, reader: &Reader) -> anyhow::Result<Scene> {
+    camera::check_size(image.dimensions())?;
+    let device = Device::flex();
+    let crops: Vec<_> = finder.find(image, 0.15, &device).iter().map(|(pixels, _)| Crop::new(image, pixels)).collect();
+    let mut opinions = judge.look(&crops, &device);
+    opinions.sort_by(|a, b| b.score().total_cmp(&a.score()));
+    let mut signs: Vec<Sign> = Vec::new();
+    for opinion in opinions {
+        if opinion.score() >= 0.1 && signs.iter().all(|s| overlap(&s.pixels, &opinion.pixels) < 0.4) {
+            signs.push(Sign::new(opinion.pixels, opinion.score(), verdict(&[&opinion]).kind));
+        }
+    }
+    let cells = reader.read(&View::new(image), &device);
+    let structures = roadside::detect(image, |x, y| painted(&cells, x, y));
+    for sign in &mut signs {
+        sign.keep_visible(&structures);
+    }
+    let mut markings = BTreeMap::new();
+    for (i, kind) in cells.into_iter().enumerate() {
+        if kind == Paint::Nothing {
+            continue;
+        }
+        let row = i / (COLUMNS / COARSE) * COARSE;
+        let col = i % (COLUMNS / COARSE) * COARSE;
+        let [left, far] = place(row as f64, col as f64);
+        let [right, near] = place((row + COARSE) as f64, (col + COARSE) as f64);
+        markings.entry(kind.name()).or_insert_with(Vec::new).push([left, far, right, near]);
+    }
+    let camera = Camera { centre: camera::CENTRE, focal: camera::FOCAL, height: camera::HEIGHT, size: camera::SIZE };
+    Ok(Scene { camera, signs, structures, markings })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_occluding_walls_limit_depth_and_preserve_image_size() {
+        let mut sign = Sign::new([945., 438., 40., 40.], 0.9, kinds::find("no_stopping"));
+        let mut wall = Structure {
+            kind: roadside::Kind::Wall,
+            striped: false,
+            base: [[4., 0., 50.], [4., 0., 10.]],
+            height: 0.8,
+            width: 0.2,
+            depth_error: [0.; 2],
+        };
+        sign.keep_visible(std::slice::from_ref(&wall));
+        assert!(!sign.wall_limited);
+        wall.height = 3.;
+        sign.keep_visible(&[wall]);
+        assert!(sign.wall_limited && sign.centre[2] < 20.);
+        assert!((sign.height * camera::FOCAL / sign.centre[2] - 40.).abs() < 1e-8);
+    }
+    #[test]
+    fn road_and_sign_round_trip_at_the_camera() {
+        assert!(camera::contact(camera::CENTRE).is_none());
+        let pixel = camera::on_road(-2.0, 20.0);
+        let [x, y, z] = camera::contact(pixel).unwrap();
+        assert!((x + 2.).abs() < 1e-8 && y == 0.0 && (z - 20.).abs() < 1e-8);
+        let sign = Sign::new([300., 200., 60., 80.], 0.9, kinds::find("yield"));
+        let [x, y, z] = sign.centre;
+        assert!((camera::CENTRE[0] + x * camera::FOCAL / z - 330.).abs() < 1e-8);
+        assert!((camera::CENTRE[1] + (camera::HEIGHT - y) * camera::FOCAL / z - 240.).abs() < 1e-8);
+        assert!((sign.width * camera::FOCAL / z - 60.).abs() < 1e-8);
+        assert!(sign.depth_error > 0.0);
+    }
+}

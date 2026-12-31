@@ -1,13 +1,13 @@
 import init, { Detector } from "./road_model.js";
 
 let detector;
-onmessage = async ({ data: id }) => {
+onmessage = async ({ data: { id, src } }) => {
   try {
     if (!detector) {
       await init();
       detector = new Detector();
     }
-    const response = await fetch("./frames/" + id + ".jpg");
+    const response = await fetch(src);
     if (!response.ok) throw Error("Missing frame");
     const jpeg = new Uint8Array(await response.arrayBuffer());
     const start = performance.now();

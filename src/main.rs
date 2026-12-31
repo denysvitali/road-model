@@ -19,8 +19,10 @@ mod osm;
 mod paint;
 mod paint_labels;
 mod paint_test;
+mod roadside;
 mod roadwork;
 mod route;
+mod scene;
 mod score;
 mod synth;
 mod telemetry;
@@ -49,6 +51,13 @@ use crate::train::Drive;
 /// Finds street signs and road markings in drive videos and puts them on the map.
 #[derive(Parser)]
 enum Command {
+    /// Extract a local 3D scene in metres from a calibrated 1280 x 960 JPEG.
+    Scene {
+        frame: PathBuf,
+        output: PathBuf,
+        #[arg(long, default_value = "data")]
+        models: PathBuf,
+    },
     /// Write the driven track as GeoJSON.
     Track { video: PathBuf, output: PathBuf },
     /// Save video frames as JPEG, named by their time in milliseconds.
@@ -192,6 +201,15 @@ enum Command {
 
 fn main() -> Result<()> {
     match Command::parse() {
+        Command::Scene { frame, output, models } => {
+            let image = image::open(frame)?.into_rgb8();
+            let device = Device::flex();
+            let finder = train::load(&models.join("finder.model"), &device)?;
+            let judge = Judge::load(&models.join("judge.model"), &device)?;
+            let paint = Reader::load(&models.join("paint.model"), &device)?;
+            let scene = scene::extract(&image, &finder, &judge, &paint)?;
+            std::fs::write(output, serde_json::to_vec(&scene)?)?;
+        }
         Command::Track { video, output } => {
             let poses = video::read_track(&video)?;
             write(&output, &geojson::track(&poses))?;

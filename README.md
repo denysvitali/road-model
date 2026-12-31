@@ -7,7 +7,7 @@ Finds street signs and road markings in drive videos and puts them on the map, t
 
 ## [Try the frame explorer ↗](https://denysvitali.github.io/road-model/)
 
-Choose one of 12 frames. Drag the divider in **Split** to compare the original with the detections, toggle signs and paint, or lower the confidence threshold to see less certain signs. The finder, judge and paint network run on your CPU in a WebAssembly worker. No inference server is involved.
+Choose one of 12 frames. Drag the divider in **Split** to compare the original with the detections, toggle layers, or lower the confidence threshold to see less certain signs. Inference runs on your CPU in a WebAssembly worker.
 
 | Source frame | Browser detections at 90% sign confidence |
 | --- | --- |
@@ -17,10 +17,21 @@ Choose one of 12 frames. Drag the divider in **Split** to compare the original w
 
 Click a picture to open that frame. Green boxes show signs, cyan shows lines and pink shows crossing stripes. The model can miss paint, including much of the exit arrow in the last frame. These examples include training views. See the [paint evaluation](docs/markings.md#current-paint-model) for results on held-out stretches.
 
+### Compare the photo and the 3D scene
+
+[![A roundabout approach in the camera and the reconstructed view](docs/examples/roundabout.jpg)](https://denysvitali.github.io/road-model/#155437/compare)
+
+[Open the roundabout](https://denysvitali.github.io/road-model/#155437/compare) or [inspect motorway walls](https://denysvitali.github.io/road-model/#2729611/compare). **Compare** keeps the original camera position. Drag the divider or select **Side by side**. In **3D**, raise the camera or move sideways to inspect the spacing. The grid is 2 m. The renderer builds the scene from the extracted geometry and [sign graphics](assets/signs), without the photo.
+
+**Open JPEG** runs locally on a 1280 × 960 frame. The scale assumes [one calibrated camera](src/camera.rs) and flat ground. The [roadside detector](src/roadside.rs) looks for paired edges of poles, bollards, curbs, walls and guardrails. These are estimates. It can join unrelated edges, confuse low walls with guardrails and miss objects whose bases are hidden. Vehicles, vegetation and buildings are outside the simulation. Sign supports and surface styles are illustrative.
+
+**Save full scene JSON** exports all candidates before display filters. The `scene` command produces the same format. Coordinates are metres right, up from the road and ahead. Each structure has two ground endpoints (identical for posts), height and width. Paint cells are rectangles given by left, far, right and near. Sign depth uses typical sign sizes. If an estimated wall would hide the sign, we move it forward along the viewing ray and set `wall_limited`. For signs, `depth_error` includes size and pixel uncertainty and any such adjustment. For roadside structures, it estimates how much depth changes for a 12 px contact error. Neither is a measured accuracy guarantee. A good visual match from the original viewpoint alone cannot verify depth.
+
 ## Command line
 
 ```sh
 mise install
+mise exec -- cargo run --release -- scene data/drive2/pictures/155437.jpg data/scene.json
 mise exec -- cargo run --release -- track drive.mp4 track.geojson   # open in QGIS
 mise exec -- cargo run --release -- frames drive.mp4 data/frames --from 60 --to 90
 mise exec -- cargo run --release -- locate data/drive1/video.mp4 data/drive1/labels.json data/drive1/truth.geojson

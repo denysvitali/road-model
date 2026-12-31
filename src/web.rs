@@ -13,14 +13,16 @@ mod kinds;
 mod model;
 #[allow(dead_code)]
 mod paint;
+mod roadside;
+mod scene;
 
 use burn::module::Module;
 use burn::store::ModuleRecord;
 use burn::tensor::{Bytes, Device};
-use ground::{COLUMNS, View, place};
-use judge::{Crop, Judge, verdict};
-use model::{Finder, overlap};
-use paint::{COARSE, Paint, Reader};
+
+use judge::Judge;
+use model::Finder;
+use paint::Reader;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -48,35 +50,8 @@ impl Detector {
 
     pub fn detect(&self, jpeg: &[u8]) -> Result<String, JsError> {
         let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)?.into_rgb8();
-        camera::check_size(image.dimensions()).map_err(|e| JsError::new(&e.to_string()))?;
-        let device = Device::flex();
-        let crops: Vec<_> =
-            self.finder.find(&image, 0.15, &device).iter().map(|(pixels, _)| Crop::new(&image, pixels)).collect();
-        let mut opinions = self.judge.look(&crops, &device);
-        opinions.sort_by(|a, b| b.score().total_cmp(&a.score()));
-        let mut signs = Vec::new();
-        for opinion in opinions {
-            if opinion.score() >= 0.1 && signs.iter().all(|(pixels, _, _)| overlap(pixels, &opinion.pixels) < 0.4) {
-                let kind = verdict(&[&opinion]).kind.map(|i| kinds::KINDS[i]);
-                signs.push((opinion.pixels, opinion.score(), kind));
-            }
-        }
-
-        // Project each painted cell's corners back onto the calibrated camera image.
-        let cells = self.paint.read(&View::new(&image), &device);
-        let mut markings = std::collections::BTreeMap::new();
-        for (i, kind) in cells.into_iter().enumerate() {
-            if kind == Paint::Nothing {
-                continue;
-            }
-            let row = i / (COLUMNS / COARSE) * COARSE;
-            let col = i % (COLUMNS / COARSE) * COARSE;
-            let quad = [(0, 0), (0, COARSE), (COARSE, COARSE), (COARSE, 0)].map(|(y, x)| {
-                let [right, forward] = place((row + y) as f64, (col + x) as f64);
-                camera::on_road(right, forward).map(|p| p.round() as i32)
-            });
-            markings.entry(kind.name()).or_insert_with(Vec::new).push(quad);
-        }
-        Ok(serde_json::json!({"signs":signs,"markings":markings}).to_string())
+        let scene =
+            scene::extract(&image, &self.finder, &self.judge, &self.paint).map_err(|e| JsError::new(&e.to_string()))?;
+        Ok(serde_json::to_string(&scene)?)
     }
 }

@@ -29,6 +29,7 @@
         <h1 id="name"></h1>
       </div>
       <div class="arrows">
+        <input type="file" id="jpeg" accept="image/jpeg" hidden /><button id="open">Open JPEG</button>
         <button id="prev" aria-label="Previous frame">
           <svg width="20" height="20" viewBox="0 0 20 20"><path d="M17 10H3m6-6-6 6 6 6" /></svg></button
         ><button id="next" aria-label="Next frame">
@@ -36,6 +37,7 @@
         </button>
       </div>
     </div>
+    <div id="message" role="alert"></div>
     <div class="workspace">
       <section aria-label="Frame comparison">
         <div id="stage">
@@ -57,12 +59,35 @@
             <button data-mode="original">Original</button>
             <button data-mode="split">Split</button>
             <button data-mode="detections" aria-pressed="true">Detections</button>
+            <button data-mode="world">3D</button>
+            <button data-mode="compare">Compare</button>
           </div>
           <output id="status" aria-live="polite"></output>
           <button id="retry" hidden>Retry</button>
         </div>
+        <div class="tools" id="viewpoint" hidden>
+          <label
+            >Move sideways <output id="shiftValue">0.0 m</output
+            ><input type="range" id="shift" min="-5" max="5" value="0" step=".1"
+          /></label>
+          <label
+            >Raise camera <output id="liftValue">0.0 m</output
+            ><input type="range" id="lift" min="0" max="15" value="0" step=".1"
+          /></label>
+          <button id="reset">Reset camera</button>
+        </div>
+        <div class="tools" id="comparison" hidden>
+          <span>Photo / 3D · original camera</span>
+          <label><input id="pair" type="checkbox" />Side by side</label>
+        </div>
       </section>
       <aside>
+        <div class="panel">
+          <label><input id="roadside" type="checkbox" checked />Roadside estimates</label>
+          <div id="objects"></div>
+          <p>Nearest depth per type. ± shows sensitivity to a 12 px shift of the road contact point.</p>
+          <button id="save" disabled>Save full scene JSON</button>
+        </div>
         <div class="panel">
           <label><input id="signs" type="checkbox" checked /> Traffic signs <span id="count"></span></label>
           <label class="threshold" for="level">Min. sign confidence <output id="percent">90%</output></label>
@@ -74,8 +99,8 @@
           <div id="legend"></div>
         </div>
         <p>
-          Inference runs on your device using Rust and WebAssembly. A single frame can show signs and paint.
-          Mapping lanes and locating signs require a video.
+          This local simulation assumes flat ground and typical sign sizes. Roadside types are geometric
+          guesses. Sign supports are illustrative. Compare locks the camera to the photo.
         </p>
       </aside>
     </div>

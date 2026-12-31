@@ -397,3 +397,112 @@ footer {
   stroke-width: 1.8;
   fill: none;
 }
+#stage.paired {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  aspect-ratio: 8/3;
+}
+#stage.paired img,
+#stage.paired canvas {
+  position: static;
+  height: auto;
+  min-width: 0;
+}
+#stage.paired canvas {
+  background: #101519;
+}
+.tools:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding: 14px 18px;
+  font-size: 14px;
+}
+.tools label {
+  font-size: 14px;
+  font-weight: 400;
+}
+#viewpoint label {
+  flex: 1;
+  min-width: 160px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+.tools output {
+  color: var(--accent);
+  font: 13px monospace;
+}
+.tools input[type="range"] {
+  grid-column: span 2;
+  width: 100%;
+}
+.tools button,
+#save {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+#objects {
+  font-size: 14px;
+  margin-top: 14px;
+}
+#objects div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 7px;
+}
+#objects span {
+  margin-left: auto;
+  font: 12px monospace;
+  color: #cbd6df;
+}
+#objects i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.panel p {
+  margin: 10px 0;
+  font-size: 12px;
+}
+#save {
+  width: 100%;
+}
+@media (max-width: 760px) {
+  #stage.paired {
+    grid-template-columns: 1fr;
+    aspect-ratio: 2/3;
+  }
+  .modes {
+    display: flex;
+    width: 100%;
+  }
+  .modes button {
+    font-size: 12px;
+    flex: 1;
+    padding: 7px 4px;
+  }
+}
+#message:not(:empty) {
+  margin-bottom: 12px;
+  color: #ffc48d;
+}
+#open {
+  width: auto;
+  padding: 0 14px;
+  font-size: 14px;
+}
+@media (max-width: 600px) {
+  .title {
+    flex-wrap: wrap;
+  }
+  .title .arrows {
+    width: 100%;
+  }
+  #open {
+    margin-right: auto;
+  }
+}

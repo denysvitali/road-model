@@ -1,3 +1,4 @@
+import { colors, outline, paintPath, projector, render } from "./world.js";
 const frames = [
   [514326, "Zebra crossing"],
   [361876, "Lane split"],
@@ -29,7 +30,10 @@ let index,
   worker,
   running = false,
   mode = "detections";
-const file = (id) => "./frames/" + id + ".jpg";
+
+const samples = frames.length;
+const file = (id) => (typeof id === "number" ? "./frames/" + id + ".jpg" : id);
+
 const title = (kind) => {
   const name = (kind || "Unclassified")
     .replace("maxspeed:", "Speed limit ")
@@ -42,35 +46,63 @@ function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   $("results").replaceChildren();
   $("legend").replaceChildren();
+  $("objects").replaceChildren();
+  $("save").disabled = true;
   $("count").textContent = "–";
   $("percent").textContent = $("level").value + "%";
   const entry = cache.get(frames[index][0]);
+  canvas.style.background = mode === "world" || mode === "compare" ? "#101519" : "transparent";
   if (!entry) return;
-  const { markings, signs } = entry.result;
+  const { camera, markings, signs, structures } = entry.result;
+  const project = projector(camera);
+  $("save").disabled = false;
+  const visible = signs.filter(({ score }) => score * 100 >= $("level").value);
+  const world = mode === "world" || mode === "compare";
+  const objects = $("roadside").checked ? structures : [];
+  if (world) {
+    render(
+      ctx,
+      camera,
+      $("paint").checked ? markings : {},
+      objects,
+      $("signs").checked ? visible : [],
+      mode === "world" ? Number($("shift").value) : 0,
+      mode === "world" ? Number($("lift").value) : 0,
+      draw,
+    );
+  } else outline(ctx, project, objects);
+  for (const [kind, color] of Object.entries(colors)) {
+    const items = structures.filter((o) => o.kind === kind);
+    if (!items.length) continue;
+    const row = document.createElement("div");
+    const dot = document.createElement("i");
+    dot.style.backgroundColor = color;
+    const distance = document.createElement("span");
+    const nearest = items.sort((a, b) => a.base[1][2] - b.base[1][2])[0];
+    distance.textContent = nearest.base[1][2].toFixed(1) + " ± " + nearest.depth_error[1].toFixed(1) + " m";
+    row.append(dot, title(kind) + " × " + items.length, distance);
+    $("objects").append(row);
+  }
+  if (!structures.length) $("objects").textContent = "No roadside candidates";
   for (const [kind, quads] of Object.entries(markings)) {
     const [label, color] = paintKey[kind];
     const key = document.createElement("span");
     key.innerHTML = "<i></i>" + label;
     key.firstChild.style.backgroundColor = color;
     $("legend").append(key);
-    if (!$("paint").checked) continue;
+    if (world || !$("paint").checked) continue;
     ctx.fillStyle = color + "c0";
-    ctx.beginPath();
-    for (const [a, b, c, d] of quads) {
-      ctx.moveTo(...a);
-      ctx.lineTo(...b);
-      ctx.lineTo(...c);
-      ctx.lineTo(...d);
-      ctx.closePath();
-    }
-    ctx.fill();
+    ctx.fill(paintPath(quads, project));
   }
   if (!$("legend").childElementCount) $("legend").textContent = "No paint detected";
-  const visible = signs.filter(([, score]) => score * 100 >= $("level").value);
   $("count").textContent = visible.length;
   if (!visible.length) $("results").textContent = "No signs at this threshold";
-  const occupied = visible.map(([box]) => box);
-  for (const [[x, y, w, h], score, kind] of visible) {
+  const occupied = visible.map((s) => s.pixels);
+  for (const {
+    pixels: [x, y, w, h],
+    score,
+    kind,
+  } of visible) {
     const label = title(kind);
     const row = document.createElement("div");
     row.className = "result";
@@ -86,7 +118,7 @@ function draw() {
     confidence.textContent = Math.round(score * 100) + "%";
     row.append(crop, label, confidence);
     $("results").append(row);
-    if (!$("signs").checked) continue;
+    if (world || !$("signs").checked) continue;
     ctx.strokeStyle = ctx.fillStyle = "#c3fb65";
     ctx.lineWidth = 4;
     ctx.strokeRect(x, y, w, h);
@@ -129,14 +161,22 @@ function refresh() {
     worker = new Worker("./worker.js", { type: "module" });
     worker.onerror = fail;
     worker.onmessage = ({ data }) => {
-      if (data.error) return fail();
+      if (data.error) {
+        if (data.id === frames[index][0]) return fail();
+        running = false;
+        return refresh();
+      }
+      if (typeof data.id !== "number" && data.id !== frames[samples]?.[0]) {
+        running = false;
+        return refresh();
+      }
       cache.set(data.id, data);
       running = false;
       refresh();
     };
   }
   running = true;
-  worker.postMessage(id);
+  worker.postMessage({ id, src: file(id) });
 }
 
 function fail() {
@@ -152,10 +192,11 @@ function select(i) {
   const [id, name] = frames[index];
   $("source").src = file(id);
   $("source").alt = name;
-  $("counter").textContent = "FRAME " + String(index + 1).padStart(2, "0") + " / " + frames.length;
+  $("counter").textContent =
+    index === samples ? "ON THIS DEVICE" : "FRAME " + String(index + 1).padStart(2, "0") + " / " + samples;
   $("name").textContent = name;
   Array.from($("gallery").children).forEach((btn, j) => btn.setAttribute("aria-current", j === index));
-  history.replaceState(null, "", "#" + id);
+  syncLink();
   refresh();
 }
 frames.forEach(([id, name], i) => {
@@ -167,32 +208,98 @@ frames.forEach(([id, name], i) => {
   };
   $("gallery").append(button);
 });
+$("open").onclick = () => $("jpeg").click();
+$("jpeg").onchange = async () => {
+  const photo = $("jpeg").files[0];
+  if (!photo) return;
+  $("jpeg").value = "";
+  const url = URL.createObjectURL(photo);
+  const preview = new Image();
+  preview.src = url;
+  try {
+    await preview.decode();
+    if (photo.type !== "image/jpeg" || preview.naturalWidth !== 1280 || preview.naturalHeight !== 960)
+      throw Error();
+  } catch {
+    URL.revokeObjectURL(url);
+    $("message").textContent = "Choose a 1280 × 960 JPEG from the calibrated front camera.";
+    return;
+  }
+  $("message").textContent = "";
+  if (frames.length > samples) {
+    const [old] = frames.pop();
+    cache.delete(old);
+    URL.revokeObjectURL(old);
+  }
+  frames.push([url, "Local frame"]);
+  select(samples);
+};
 $("prev").onclick = () => select(index - 1);
 $("next").onclick = () => select(index + 1);
 $("source").onload = draw;
 $("retry").onclick = refresh;
-for (const id of ["level", "signs", "paint"]) $(id).oninput = draw;
+for (const id of ["level", "signs", "paint", "roadside"]) $(id).oninput = draw;
 document.onkeydown = (e) => {
   if (e.target.type === "range" || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "ArrowRight") select(index + 1);
   if (e.key === "ArrowLeft") select(index - 1);
 };
-function compare() {
-  $("divider").hidden = $("wipe").hidden = mode !== "split";
-  const cut = mode === "split" ? $("wipe").value : mode === "original" ? 100 : 0;
-  $("stage").style.setProperty("--cut", cut + "%");
+
+function syncLink() {
+  if (index === samples) {
+    history.replaceState(null, "", location.pathname);
+    return;
+  }
+  history.replaceState(null, "", "#" + frames[index][0] + (mode === "detections" ? "" : "/" + mode));
 }
-$("wipe").oninput = compare;
-const buttons = document.querySelectorAll("[data-mode]");
-for (const button of buttons)
-  button.onclick = () => {
-    mode = button.dataset.mode;
-    buttons.forEach((b) => b.setAttribute("aria-pressed", b === button));
-    compare();
-  };
+function compare() {
+  const pair = mode === "compare" && $("pair").checked;
+  const split = mode === "split" || (mode === "compare" && !pair);
+  $("stage").classList.toggle("paired", pair);
+  $("divider").hidden = $("wipe").hidden = !split;
+  $("viewpoint").hidden = mode !== "world";
+  $("comparison").hidden = mode !== "compare";
+  $("stage").style.setProperty("--cut", (split ? $("wipe").value : mode === "original" ? 100 : 0) + "%");
+  $("overlay").setAttribute(
+    "aria-label",
+    mode === "world" || mode === "compare" ? "Simulated road scene" : "Detection overlay",
+  );
+}
+$("wipe").oninput = $("pair").onchange = compare;
+function move() {
+  for (const id of ["shift", "lift"]) $(id + "Value").textContent = Number($(id).value).toFixed(1) + " m";
+  draw();
+}
+$("shift").oninput = $("lift").oninput = move;
+$("reset").onclick = () => {
+  $("shift").value = $("lift").value = 0;
+  move();
+};
+$("save").onclick = () => {
+  const entry = cache.get(frames[index][0]);
+  if (!entry) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(entry.result)], { type: "application/json" }));
+  a.download = index === samples ? "scene.json" : "scene-" + entry.id + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+const buttons = [...document.querySelectorAll("[data-mode]")];
+function setMode(next) {
+  mode = next;
+  buttons.forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+  compare();
+  if (index !== undefined) {
+    syncLink();
+    draw();
+  }
+}
+for (const b of buttons) b.onclick = () => setMode(b.dataset.mode);
+const [requested, view] = location.hash.slice(1).split("/");
+if (buttons.some((b) => b.dataset.mode === view)) setMode(view);
 select(
   Math.max(
     0,
-    frames.findIndex(([id]) => "#" + id === location.hash),
+    frames.findIndex(([id]) => String(id) === requested),
   ),
 );

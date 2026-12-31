@@ -7,9 +7,11 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
 - **Paint and lanes:** paint F1 rose from 87.84 to 88.45 % on 51 test views. With the previous network the lane count was right 84 % of the time on most motorways and 78 % on main roads at night. [Details](docs/markings.md)
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
+- **3D:** compare a photo with the [estimated scene](README.md#compare-the-photo-and-the-3d-scene) in the frame explorer.
 
 ## Next
 
+- [ ] Label roadside structures on unseen stretches. Check pole and barrier depths across frames and count false walls.
 - [ ] Low sun: right number of lanes 25 % of the time. Review more views against the sun of drive 1, outside its test stretches, and train the paint network on them
 - [ ] A new drive only for testing. The rules for lanes were chosen on the first five drives, so their scores flatter
 - [ ] A command that counts lanes against OSM, as in the tables. So far that was a script outside the repo

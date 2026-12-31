@@ -13,15 +13,15 @@ pub const SIZE: (u32, u32) = (1280, 960);
 pub const LOWEST: u32 = 800;
 
 /// The point the car drives towards on a straight, level road. From the direction of motion.
-const CENTRE: [f64; 2] = [645.0, 488.0];
+pub const CENTRE: [f64; 2] = [645.0, 488.0];
 /// Focal length × camera height, in pixels × metres. From road texture that moves as far as the
 /// car drove, ±1 %.
 const ROAD_SCALE: f64 = 2116.0;
 /// From motorway lanes, 2.88 camera heights wide in 306 frames and by standard 3.75 m.
-const HEIGHT: f64 = 1.30;
+pub const HEIGHT: f64 = 1.30;
 /// In pixels. Labelled signs seen from several places agree best with 1660 ± 50.
 /// It scales how far to the side an object above the road ends up.
-const FOCAL: f64 = ROAD_SCALE / HEIGHT;
+pub const FOCAL: f64 = ROAD_SCALE / HEIGHT;
 
 /// Direction of a pixel to the right of the car's heading, radians.
 pub fn bearing(x: f64) -> f64 {
@@ -47,4 +47,18 @@ pub fn on_road(right: f64, forward: f64) -> [f64; 2] {
 pub fn check_size(size: (u32, u32)) -> Result<()> {
     ensure!(size == SIZE, "the camera is calibrated for {SIZE:?} pixels, not {size:?}");
     Ok(())
+}
+
+/// Local metres [right, up from the road, ahead] along the ray through a pixel.
+pub fn at_depth([x, y]: [f64; 2], depth: f64) -> [f64; 3] {
+    [length(x - CENTRE[0], depth), height(y, depth), depth]
+}
+
+/// Intersect a visible contact point with the flat road. Near the horizon depth is unstable.
+pub fn contact([x, y]: [f64; 2]) -> Option<[f64; 3]> {
+    if y < CENTRE[1] + 30.0 {
+        return None;
+    }
+    let depth = ROAD_SCALE / (y - CENTRE[1]);
+    Some([length(x - CENTRE[0], depth), 0.0, depth])
 }
