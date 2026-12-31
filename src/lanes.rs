@@ -1,5 +1,5 @@
 //! Lines along the road. The road is unrolled along the way the car took, so that lines are
-//! almost straight, and each is followed as far as it goes.
+//! almost straight, and each is followed as far as it goes. Traffic keeps to the right.
 
 use crate::atlas::{YELLOW, blue, road_blue, simplify};
 use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, Tilt, View};
@@ -85,6 +85,24 @@ const SAME: f64 = 0.55;
 const WORN: f64 = 0.75;
 /// Narrowest and widest lane, between the middles of its lines, metres.
 const LANE: (f64, f64) = (2.3, 4.8);
+/// Usual lane, to guess where one without a second line ends, and how far off that may be, metres.
+const USUAL: f64 = 3.25;
+const GUESS: f64 = 1.0;
+/// One lane, and what is too narrow to be one if there is a line in it, metres.
+const ONE_LANE: std::ops::RangeInclusive<f64> = 3.0..=4.3;
+const HALF_LANE: f64 = 2.6;
+/// Middle of the car to a line of its lane, metres.
+const BESIDE_CAR: (f64, f64) = (0.8, 2.7);
+/// Longest dash that is no piece of a solid line, metres.
+const LONGEST_DASH: f64 = 8.0;
+/// Gaps of dashes that one may cross to the left, and of those between lanes of the same direction.
+/// Shorter ones are at the edge of the road, metres.
+const CROSSED: std::ops::RangeInclusive<f64> = 1.5..=14.0;
+const LANE_GAP: std::ops::RangeInclusive<f64> = 5.0..=14.0;
+/// From one line to the next one, where it is too faint to be told otherwise, metres.
+const NEXT: std::ops::Range<f64> = 2.8..4.2;
+/// A solid line this long is the edge of the road. Those before a junction are shorter, metres.
+const EDGE: f64 = 100.0;
 /// Shorter lanes are gaps between other things, metres.
 const SHORTEST_LANE: f64 = 20.0;
 /// A lane that comes back within this was hidden, by a lorry say, and has not ended, metres.
@@ -115,7 +133,14 @@ pub struct Line {
     course: Vec<f64>,
 }
 
-/// The road between two lines beside each other.
+impl Line {
+    /// Whether it is at the edge of the road. Yellow ones go between the lanes of road works.
+    fn is_edge(&self) -> bool {
+        self.pattern == Pattern::Solid && !self.yellow && self.length >= EDGE
+    }
+}
+
+/// The road between two lines beside each other, or beside one if there is no other.
 pub struct Lane {
     /// Its middle, latitude and longitude.
     pub points: Vec<(f64, f64)>,
@@ -124,8 +149,11 @@ pub struct Lane {
     pub hidden: f64,
     /// Between the middles of its lines, metres.
     pub width: f64,
-    pub left: Pattern,
-    pub right: Pattern,
+    /// What its lines are like. None where it has no line that one could see, but a kerb, say.
+    pub left: Option<Pattern>,
+    pub right: Option<Pattern>,
+    /// Beyond the line at the edge of the road.
+    pub shoulder: bool,
     /// Lanes from the car's own: 0 is that, -1 the next to the left.
     pub place: i32,
     /// When the car was there, seconds of video.
@@ -279,6 +307,21 @@ fn tilt(paint: &[Paint], aside: impl Fn(Point) -> Option<(f64, f64)>) -> Tilt {
     fits.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, tilt)| tilt).unwrap_or_default()
 }
 
+/// Side of a lane: metres to the right of the car's way, and its line if there is one.
+#[derive(Clone, Copy)]
+struct Edge {
+    aside: f64,
+    line: Option<usize>,
+}
+
+impl Edge {
+    /// Whether it goes on as another one. Those without a line are a guess.
+    fn near(self, other: Edge, most: f64) -> bool {
+        let most = if self.line.is_some() && other.line.is_some() { most } else { GUESS };
+        (self.aside - other.aside).abs() < most
+    }
+}
+
 /// A place on the car's way, its direction in radians and when the car was there.
 type Step = (Point, f64, f64);
 
@@ -406,15 +449,18 @@ impl Strip {
             let trails = self.without_twins(self.trails(rules, &taken), rules);
             let found: Vec<_> = trails.iter().flat_map(|trail| self.line(trail, rules, ground)).collect();
             for line in &found {
-                line.course.iter().enumerate().for_each(|(i, aside)| taken[line.first + i].push(*aside));
+                line.course
+                    .iter()
+                    .enumerate()
+                    .for_each(|(i, aside)| taken[line.first + i].push((*aside, line.pattern == Pattern::Solid)));
             }
             lines.extend(found);
         }
         lines
     }
 
-    /// Paint in a row, away from what is `taken`.
-    fn trails(&self, rules: &Rules, taken: &[Vec<f64>]) -> Vec<Trail> {
+    /// Paint in a row, away from what is `taken`: by row where lines are, and if they are solid.
+    fn trails(&self, rules: &Rules, taken: &[Vec<(f64, bool)>]) -> Vec<Trail> {
         let mut open: Vec<Trail> = Vec::new();
         let mut done = Vec::new();
         for row in 0..self.path.len() {
@@ -426,7 +472,12 @@ impl Strip {
             open = going;
             let mut bits = self.bits(row);
             bits.retain(|bit| {
-                taken[row].len() < rules.enough && taken[row].iter().all(|line| (line - bit.0).abs() >= rules.apart)
+                let off = |line: &&(f64, bool)| (line.0 - bit.0).abs();
+                let Some(near) = taken[row].iter().min_by(|a, b| off(a).total_cmp(&off(b))) else { return true };
+                let outside = taken[row].iter().all(|l| l.0 < bit.0) || taken[row].iter().all(|l| l.0 > bit.0);
+                // As far from it as the next line would be, and not off the road.
+                let next = NEXT.contains(&off(&near)) && !(near.1 && outside);
+                off(&near) >= rules.apart && (taken[row].len() < rules.enough || next)
             });
             let mut pairs = Vec::new();
             for (i, trail) in open.iter().enumerate() {
@@ -601,76 +652,160 @@ impl Strip {
                 rows[line.first + row].push((*aside, i));
             }
         }
-        // Lanes that go on: their lines, first row, and left and right edge in each row.
-        type Open = ((usize, usize), usize, Vec<(f64, f64)>);
+        // Lanes that go on: first row, and left and right edge in each row.
+        type Open = (usize, Vec<[Edge; 2]>);
         let (mut open, mut done): (Vec<Open>, Vec<Open>) = (Vec::new(), Vec::new());
-        for (row, lines) in rows.iter_mut().enumerate() {
-            lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Rows where the car is in the leftmost lane of several.
+        let mut leftmost = Vec::new();
+        for (row, found) in rows.iter_mut().enumerate() {
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut edges: Vec<_> = found.iter().map(|&(aside, line)| Edge { aside, line: Some(line) }).collect();
+            without_middles(&mut edges);
+            leftmost.push(add_unpainted(&mut edges, lines));
             let mut here = Vec::new();
-            for pair in lines.windows(2) {
-                let ((left, a), (right, b)) = (pair[0], pair[1]);
-                if !(LANE.0..=LANE.1).contains(&(right - left)) {
+            for pair in edges.windows(2) {
+                let [left, right] = [pair[0], pair[1]];
+                if !(LANE.0..=LANE.1).contains(&(right.aside - left.aside)) {
                     continue;
                 }
                 // Its lines may change, say from solid to dashed, while the lane goes on.
                 let same = |lane: &Open| {
-                    let (l, r) = lane.2[lane.2.len() - 1];
-                    (l - left).abs() < STRAY && (r - right).abs() < STRAY
+                    let [l, r] = lane.1[lane.1.len() - 1];
+                    l.near(left, STRAY) && r.near(right, STRAY)
                 };
                 let before = open.iter().position(same).map(|i| open.swap_remove(i));
-                let mut lane = before.unwrap_or(((a, b), row, Vec::new()));
-                lane.2.push((left, right));
+                let mut lane = before.unwrap_or((row, Vec::new()));
+                lane.1.push([left, right]);
                 here.push(lane);
             }
             done.append(&mut open);
             open = here;
         }
         done.append(&mut open);
-        done.sort_by_key(|lane| lane.1);
+        done.sort_by_key(|lane| lane.0);
         // With the rows that were hidden.
         let mut joined: Vec<(Open, usize)> = Vec::new();
-        for (lines, first, edges) in done {
-            let follows = |((_, start, before), _): &(Open, usize)| {
-                let (end, (l, r)) = (start + before.len(), before[before.len() - 1]);
-                let near = |a: f64, b: f64| (a - b).abs() < STRAY_MOST;
-                first >= end && (first - end) as f64 * STEP <= HIDDEN && near(l, edges[0].0) && near(r, edges[0].1)
+        for (first, edges) in done {
+            let follows = |((start, before), _): &(Open, usize)| {
+                let (end, [l, r]) = (start + before.len(), before[before.len() - 1]);
+                first >= end
+                    && (first - end) as f64 * STEP <= HIDDEN
+                    && l.near(edges[0][0], STRAY_MOST)
+                    && r.near(edges[0][1], STRAY_MOST)
             };
             // The one that ended last.
-            let before = joined.iter_mut().filter(|lane| follows(lane)).max_by_key(|lane| lane.0.1 + lane.0.2.len());
-            if let Some(((_, start, before), hidden)) = before {
+            let before = joined.iter_mut().filter(|lane| follows(lane)).max_by_key(|lane| lane.0.0 + lane.0.1.len());
+            if let Some(((start, before), hidden)) = before {
                 let (gap, from, to) = (first - *start - before.len(), before[before.len() - 1], edges[0]);
-                let part = |i: usize| (i + 1) as f64 / (gap + 1) as f64;
-                before
-                    .extend((0..gap).map(|i| (from.0 + (to.0 - from.0) * part(i), from.1 + (to.1 - from.1) * part(i))));
+                let between = |i: usize, side: usize| {
+                    let part = (i + 1) as f64 / (gap + 1) as f64;
+                    Edge { aside: from[side].aside + (to[side].aside - from[side].aside) * part, line: None }
+                };
+                before.extend((0..gap).map(|i| [between(i, 0), between(i, 1)]));
                 before.extend(edges);
                 *hidden += gap;
             } else {
-                joined.push(((lines, first, edges), 0));
+                joined.push(((first, edges), 0));
             }
         }
-        joined.retain(|((_, _, edges), hidden)| (edges.len() - hidden) as f64 * STEP >= SHORTEST_LANE);
+        joined.retain(|((_, edges), hidden)| (edges.len() - hidden) as f64 * STEP >= SHORTEST_LANE);
 
-        let lane = |(((left, right), first, edges), hidden): (Open, usize)| {
-            let middle: Vec<_> = edges.iter().map(|(l, r)| (l + r) / 2.0).collect();
-            let mut widths: Vec<_> = edges.iter().map(|(l, r)| r - l).collect();
+        let lane = |((first, edges), _): (Open, usize)| {
+            let middle: Vec<_> = edges.iter().map(|[l, r]| (l.aside + r.aside) / 2.0).collect();
+            let mut widths: Vec<_> = edges.iter().map(|[l, r]| r.aside - l.aside).collect();
             widths.sort_by(f64::total_cmp);
             let width = widths[widths.len() / 2];
             let half = middle.len() / 2;
             let mut asides = middle.clone();
             asides.sort_by(f64::total_cmp);
+            // By the lines that were seen.
+            let seen = |side: usize| edges.iter().filter_map(|edge| edge[side].line).collect::<Vec<_>>();
+            let pattern = |side: usize| {
+                let mut along = seen(side);
+                along.sort_unstable();
+                let longest = along.chunk_by(|a, b| a == b).max_by_key(|run| run.len());
+                longest.filter(|_| along.len() as f64 * STEP >= SHORTEST_LANE).map(|run| lines[run[0]].pattern)
+            };
+            let edge = |side: usize| {
+                let along = seen(side);
+                along.iter().filter(|line| lines[**line].is_edge()).count() * 2 > along.len()
+            };
+            let most = |rows: usize| rows * 2 > edges.len();
+            let car_leftmost = || most(leftmost[first..first + edges.len()].iter().filter(|row| **row).count());
+            let place = (asides[half] / width).round() as i32;
+            let (left, right) = (pattern(0), pattern(1));
+            let missing =
+                |[l, r]: &&[Edge; 2]| left.is_some() && l.line.is_none() || right.is_some() && r.line.is_none();
             Lane {
+                shoulder: place > 0 && edge(0) || place < 0 && edge(1) && car_leftmost(),
                 points: self.places(first, &middle, ground),
                 length: middle.len() as f64 * STEP,
-                hidden: hidden as f64 * STEP,
+                hidden: edges.iter().filter(missing).count() as f64 * STEP,
                 width,
-                left: lines[left].pattern,
-                right: lines[right].pattern,
-                place: (asides[half] / width).round() as i32,
+                left,
+                right,
+                place,
                 time: self.path[first + half].2,
             }
         };
         joined.into_iter().map(lane).collect()
     }
+}
+
+/// A line in the middle of a lane is an old one, or was painted for road works.
+fn without_middles(edges: &mut Vec<Edge>) {
+    let mut i = 1;
+    while i + 1 < edges.len() {
+        let (left, right) = (edges[i].aside - edges[i - 1].aside, edges[i + 1].aside - edges[i].aside);
+        if left < HALF_LANE && right < HALF_LANE && ONE_LANE.contains(&(left + right)) {
+            edges.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Lanes may have a line on one side only: the one the car is in, and one beyond the outermost
+/// dashes, as those are there to be crossed. Returns if the car is in the leftmost lane of several.
+fn add_unpainted(edges: &mut Vec<Edge>, lines: &[Line]) -> bool {
+    let car = |side: f64| {
+        let beside = edges.iter().filter(|e| (BESIDE_CAR.0..=BESIDE_CAR.1).contains(&(e.aside * side)));
+        beside.min_by(|a, b| a.aside.abs().total_cmp(&b.aside.abs())).copied()
+    };
+    let (left, right) = (car(-1.0), car(1.0));
+    let gap = |edge: Edge| match lines[edge.line?].pattern {
+        Pattern::Dashed(Some((dash, gap))) if dash <= LONGEST_DASH => Some(gap),
+        _ => None,
+    };
+    let crossed = |edge: Edge| gap(edge).is_some_and(|gap| CROSSED.contains(&gap));
+    let between_lanes = |edge: Edge| gap(edge).is_some_and(|gap| LANE_GAP.contains(&gap));
+    let at_edge = left.and_then(|e| e.line).is_some_and(|line| lines[line].is_edge());
+    let width = left.zip(right).map(|(l, r)| r.aside - l.aside).filter(|w| (LANE.0..=LANE.1).contains(w));
+    let width = width.unwrap_or(USUAL);
+
+    let mut more = Vec::new();
+    let free = |from: f64, to: f64| !edges.iter().any(|e| e.aside > from && e.aside < to);
+    match (left.map(|e| e.aside), right.map(|e| e.aside)) {
+        (Some(left), None) if free(left, left + LANE.1) => more.push(left + USUAL),
+        (None, Some(right)) if free(right - LANE.1, right) => more.push(right - USUAL),
+        _ => {}
+    }
+    if let (Some(first), Some(left)) = (edges.first(), left)
+        && first.aside == left.aside
+        && crossed(left)
+    {
+        more.push(first.aside - width);
+    }
+    if let (Some(&last), Some(right)) = (edges.last(), right)
+        && at_edge
+        && last.aside >= right.aside
+        && between_lanes(last)
+    {
+        more.push(last.aside + width);
+    }
+    edges.extend(more.into_iter().filter(|aside| aside.abs() < HALF).map(|aside| Edge { aside, line: None }));
+    edges.sort_by(|a, b| a.aside.total_cmp(&b.aside));
+    at_edge && right.is_some_and(between_lanes)
 }
 
 /// Where a line is solid, and where it has gaps: from and to. What nobody saw goes with what was
@@ -787,7 +922,7 @@ mod tests {
 
     #[test]
     fn follows_lines_around_a_bend() {
-        let (mut lines, lanes) = drive(|along, aside| {
+        let (mut lines, mut lanes) = drive(|along, aside| {
             let dash = along.rem_euclid(7.5) < 3.0;
             let dirt = (along - 60.0).abs() < 1.0 && (aside + 1.0).abs() < 0.1;
             (aside - 2.0).abs() < 0.08 || (aside + 2.0).abs() < 0.08 && dash || dirt
@@ -797,10 +932,12 @@ mod tests {
         assert!(lines[0].pattern == Pattern::Solid && lines[0].length > 200.0 && !lines[0].double);
         let Pattern::Dashed(Some((dash, gap))) = lines[1].pattern else { panic!("{:?}", lines[1].pattern) };
         assert!((dash - 3.0).abs() <= 0.5 && (gap - 4.5).abs() <= 0.5, "{dash} {gap}");
-        // The car drives between them.
-        assert_eq!(lanes.len(), 1);
+        // The car drives between them, and beyond the dashes there is another lane.
+        lanes.sort_by_key(|lane| -lane.place);
+        assert_eq!(lanes.len(), 2);
+        assert!(lanes[1].place == -1 && lanes[1].left.is_none());
         assert!((lanes[0].width - 4.0).abs() < 0.1 && lanes[0].place == 0 && lanes[0].length > 190.0);
-        assert!(lanes[0].right == Pattern::Solid && lanes[0].left != Pattern::Solid);
+        assert!(lanes[0].right == Some(Pattern::Solid) && lanes[0].left != Some(Pattern::Solid));
         // On the circle it was painted on, and not made of hundreds of points.
         let ground = LocalFrame::new(46.0, 9.0);
         for &(latitude, longitude) in &lines[0].points {
@@ -862,6 +999,36 @@ mod tests {
         let places: Vec<_> = lanes.iter().map(|lane| lane.place).collect();
         assert_eq!(places, [-2, -1, 0]);
         assert!(lanes.iter().all(|lane| (lane.width - 3.75).abs() < 0.1 && lane.length > 150.0));
+    }
+
+    #[test]
+    fn lanes_may_end_at_a_kerb() {
+        // Only the middle of the road is painted.
+        let (_, mut lanes) = drive(|along, aside| (aside + 1.6).abs() < 0.08 && along.rem_euclid(9.0) < 4.0);
+        lanes.sort_by_key(|lane| lane.place);
+        let sides: Vec<_> = lanes.iter().map(|lane| (lane.place, lane.left.is_some(), lane.right.is_some())).collect();
+        assert_eq!(sides, [(-1, false, true), (0, true, false)]);
+    }
+
+    #[test]
+    fn a_guard_rail_is_no_lane() {
+        // In the left of two lanes, with something like a line beyond both edges of the road.
+        let (_, mut lanes) = drive(|along, aside| {
+            let on = |at: f64| (aside - at).abs() < 0.08;
+            on(-1.8) || on(5.4) || on(1.8) && along.rem_euclid(12.0) < 4.0 || on(-5.0) || on(8.6)
+        });
+        lanes.sort_by_key(|lane| lane.place);
+        let found: Vec<_> = lanes.iter().map(|lane| (lane.place, lane.shoulder)).collect();
+        assert_eq!(found, [(-1, true), (0, false), (1, false), (2, true)]);
+    }
+
+    #[test]
+    fn an_old_line_does_not_split_a_lane() {
+        let (_, lanes) = drive(|along, aside| {
+            (aside.abs() - 1.9).abs() < 0.08 || (aside - 0.3).abs() < 0.08 && along.rem_euclid(9.0) < 4.0
+        });
+        assert_eq!(lanes.len(), 1);
+        assert!((lanes[0].width - 3.8).abs() < 0.1);
     }
 
     #[test]

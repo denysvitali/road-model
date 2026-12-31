@@ -3,7 +3,7 @@
 Finds street signs and road markings in drive videos and puts them on the map, to enrich
 [fsdviz](https://github.com/denysvitali/fsdviz). All Rust, including training.
 
-**Now:** of the signs in Tesla dashcam video it sees 77 %, reads 65 % and puts half on the map, by day and by night. It also maps the paint on the road and the lanes: on motorways their number is mostly right 64 to 72 % of the time and off by at most one 97 %, but one drive has [far less](docs/markings.md#lanes) where there are three. In city streets and into a low sun it still misses most lanes.
+**Now:** of the signs in Tesla dashcam video it sees 77 %, reads 65 % and puts half on the map, by day and by night. It also maps the paint on the road and the lanes: on motorways with two or three, and on main roads at night, their number is mostly right [some 80 % of the time](docs/markings.md#lanes) and off by at most one 97 %. It is worse where a motorway widens for a while, in city streets and into a low sun.
 
 ```sh
 mise install

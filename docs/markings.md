@@ -10,7 +10,8 @@ The output has three layers, told apart by `kind`:
 
 - `paint`: every piece of paint seen, with its exact outline. Only specks under 0.06 m² are left out.
 - `marking`: what the paint amounts to. Lines, solid or dashed with their spacing, whole crossings and hatched areas. Classes have the names of `Marking` in fsdviz.
-- `lane`: the middle of each lane between two lines. `place` is 0 for the car's own lane, -1 for the next one to the left and 1 to the right. It has `width_m`, the pattern of the lines to its `left` and `right`, and `hidden_m`, the length over which a line was out of sight, mostly behind a lorry.
+- `lane`: the middle of each lane. `place` is 0 for the car's own lane, -1 for the next one to the left and 1 to the right. It has `width_m`, the pattern of the lines to its `left` and `right`, and `hidden_m`, the length over which a line was out of sight, mostly behind a lorry. Where `left` or `right` is null no line was seen, only the other one: the lane may end at a kerb. Then its width is a guess.
+- `shoulder`: the same for what is beyond the edge line of the road, up to a guard rail, say.
 
 The network learns from [made-up markings](../src/roadwork.rs) on real roads, half of them with made-up strips of light and shadow. Real paint is there already, so what is bright counts as unknown, except:
 
@@ -56,21 +57,24 @@ Independent check: dashes on Italian motorways are 12.00 m apart. Of 735 dashed 
 
 ### Lanes
 
-The number of lanes beside the car, against `lanes` in OpenStreetMap, at every frame. Before and after the training with the new drives:
+The number of lanes beside the car, against `lanes` in OpenStreetMap, at every frame. Before and after the rules on lanes without a second line, shoulders, and faint lines beside clear ones, with the same network:
 
 | | Frames | Right | Off by one at most |
 | --- | --- | --- | --- |
-| Second drive, motorway with 3 | 3830 | 67 → 72 % | 97 → 97 % |
-| Second drive, main road with 2 | 323 | 43 → 55 % | 80 → 86 % |
-| Long drive, motorway with 2 | 2384 | 62 → 64 % | 97 → 98 % |
-| Long drive, motorway with 3 | 559 | 26 → 27 % | 71 → 74 % |
-| Long drive, main road with 2 | 283 | 68 → 74 % | 91 → 94 % |
-| Night, main road with 2 | 158 | 45 → 34 % | 91 → 94 % |
-| First drive, motorway with 3, into a low sun | 1111 | 8 → 14 % | 36 → 36 % |
+| Second drive, motorway with 3 | 3830 | 72 → 85 % | 97 → 99 % |
+| Second drive, main road with 2 | 323 | 55 → 64 % | 86 → 93 % |
+| Long drive, motorway with 2 | 2382 | 64 → 84 % | 98 → 99 % |
+| Long drive, motorway with 3 | 560 | 27 → 39 % | 73 → 97 % |
+| Long drive, main road with 2 | 283 | 74 → 81 % | 95 → 98 % |
+| Night, main road with 2 | 158 | 34 → 78 % | 94 → 97 % |
+| Night, small road with 2 | 44 | 0 → 48 % | 50 → 100 % |
+| First drive, motorway with 3, into a low sun | 1111 | 14 → 25 % | 36 → 71 % |
 
-These are whole drives, so most of the frames are near ones used in training. The older model had never seen the long drive and the night.
+These are whole drives, and the rules were chosen on them, so expect less elsewhere. A right number may also hide two mistakes that cancel out.
 
-At night the edge of the road is often missing now. In the city there are too few frames to tell, and mostly no lanes at all. Into the low sun the paint can hardly be told from the glare. [lanes.rs](../src/lanes.rs) looks again for bits of paint in a row where it has few clear lines, but the network has to see more of it first. The rules for lanes were tried out on the first two drives.
+What the rules in [lanes.rs](../src/lanes.rs) take for granted: traffic keeps to the right, the car is in a lane if there is a line beside it, and there is another lane beyond dashes that may be crossed. A long solid white line on the right is the edge of the road. A lane that really is beyond one, for buses say, becomes a `shoulder`.
+
+Motorways with 3 lanes on the long drive are mostly short parts where one begins or ends. Into the low sun the paint can hardly be told from the glare, and the network has to see more of it first.
 
 Known flaws:
 

@@ -81,10 +81,10 @@ pub fn markings(markings: &[Marking], lanes: &[Lane]) -> Value {
         feature(
             json!({ "type": "LineString", "coordinates": line(&lane.points) }),
             json!({
-                "kind": "lane",
+                "kind": if lane.shoulder { "shoulder" } else { "lane" },
                 "place": lane.place,
-                "left": pattern(lane.left),
-                "right": pattern(lane.right),
+                "left": lane.left.map(pattern),
+                "right": lane.right.map(pattern),
                 "width_m": round(lane.width, 2),
                 "length_m": round(lane.length, 1),
                 "hidden_m": round(lane.hidden, 1),
