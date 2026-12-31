@@ -39,7 +39,7 @@ jobs:
           tar xzf bindgen.tar.gz --strip-components=1 --wildcards '*/wasm-bindgen'
           mkdir -p site/frames
           ./wasm-bindgen target/wasm32-unknown-unknown/release/road_model.wasm --target web --no-typescript --out-dir site
-          cp web/{index.html,style.css,app.js,worker.js,world.js} site/
+          cp web/{index.html,style.css,app.js,worker.js,world.js,roundabout.html,155437.svg} site/
           cp data/drive2/pictures/*.jpg site/frames/
           # All sign graphics travel together, so viewing a scene sends no detected classes.
           for f in assets/signs/*.svg; do

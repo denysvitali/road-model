@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Roundabout · Manual segmentation · road-model</title>
+  <link rel="stylesheet" href="./style.css" />
+  <style>
+    #stage {
+      overflow: hidden;
+      cursor: zoom-in;
+    }
+    #stage.zoom {
+      cursor: zoom-out;
+    }
+    #layers,
+    #layers svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #layers svg {
+      opacity: 0.53;
+    }
+    #layers g.dim {
+      fill: #0b1220;
+    }
+    #stage.zoom g:not(.dim) .inspect {
+      stroke: white;
+      stroke-width: 1.5;
+      stroke-linejoin: round;
+      vector-effect: non-scaling-stroke;
+    }
+    #classes {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+      margin-top: 12px;
+    }
+    #classes button {
+      text-align: left;
+      padding: 6px;
+      font-size: 13px;
+    }
+    #classes i {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      box-shadow: inset 0 0 0 1px #ffffff22;
+      border-radius: 3px;
+      margin-right: 7px;
+    }
+    #classes [aria-pressed="true"] {
+      border-color: var(--accent);
+    }
+    #classes button:first-child {
+      grid-column: span 2;
+      text-align: center;
+    }
+    .bar label {
+      font: 13px monospace;
+    }
+    output {
+      color: var(--accent);
+    }
+    .panel h2 {
+      margin: 0;
+    }
+    .title a {
+      font-size: 14px;
+      text-decoration: underline;
+    }
+    @media (max-width: 760px) {
+      .bar label {
+        width: 100%;
+      }
+      input {
+        flex: 1;
+      }
+    }
+  </style>
+  <header>
+    <nav><b>road-model</b><span>Manual annotation</span><a href="./#155437">Model output ↗</a></nav>
+  </header>
+  <main>
+    <div class="title">
+      <div>
+        <small>155437 · 1280 × 960</small>
+        <h1>Roundabout approach</h1>
+      </div>
+      <a href="./155437.svg" download>Download SVG mask ↓</a>
+    </div>
+    <div class="workspace">
+      <div>
+        <section aria-label="Inspect manual segmentation">
+          <div
+            id="stage"
+            tabindex="0"
+            role="button"
+            aria-label="Toggle three times magnification"
+            aria-pressed="false"
+          >
+            <div id="layers">
+              <img
+                src="./frames/155437.jpg"
+                alt="Two-way road with red divider posts and a roundabout warning sign above a 75 m plate and a yield sign"
+              />
+            </div>
+          </div>
+          <div class="bar">
+            <div class="modes">
+              <button data-level="0">Photo</button>
+              <button data-level="53">Overlay</button>
+              <button data-level="100">Mask</button>
+            </div>
+            <label>Opacity <input type="range" min="0" max="100" value="53" /><output>53%</output></label>
+          </div>
+          <div class="bar">
+            <output id="part">Loading mask…</output><span id="status">Tap to zoom in</span>
+          </div>
+        </section>
+        <p>
+          Hand-traced from the photo. Shadows on the road count as road. Trees, fence mesh and the pylon are
+          approximate silhouettes. The last divider post and distant sign faces are uncertain.
+        </p>
+      </div>
+      <aside class="panel">
+        <h2>Inspect a class</h2>
+        <div id="classes"></div>
+        <p>
+          Choose a class to dim the others. Point at an object to see its label. Zoom in to check its outline.
+        </p>
+      </aside>
+    </div>
+  </main>
+  <script type="module">
+    const stage = document.querySelector("#stage");
+    const layers = document.querySelector("#layers");
+    const part = document.querySelector("#part");
+    const level = document.querySelector("input");
+    const classes = document.querySelector("#classes");
+
+    async function load() {
+      const response = await fetch("./155437.svg");
+      if (!response.ok) throw new Error(response.status);
+      const svg = new DOMParser().parseFromString(await response.text(), "image/svg+xml").documentElement;
+      if (svg.localName !== "svg") throw new Error("Invalid mask");
+      layers.append(svg);
+      const groups = [...svg.querySelectorAll("g")];
+      const colors = new Map(groups.map((g) => [g.dataset.class, g.getAttribute("fill")]));
+      function blend(value) {
+        level.value = value;
+        svg.style.opacity = value / 100;
+        document.querySelector("label output").value = value + "%";
+        for (const button of document.querySelectorAll("[data-level]")) {
+          const pressed =
+            button.dataset.level === "53" ? value > 0 && value < 100 : button.dataset.level === value;
+          button.setAttribute("aria-pressed", pressed);
+        }
+      }
+      level.oninput = () => blend(level.value);
+      for (const button of document.querySelectorAll("[data-level]"))
+        button.onclick = () => blend(button.dataset.level);
+      blend(level.value);
+
+      const all = "All classes";
+      function select(name) {
+        for (const g of groups) g.classList.toggle("dim", name !== all && name !== g.dataset.class);
+        for (const button of classes.children)
+          button.setAttribute("aria-pressed", button.textContent === name);
+        part.value = name;
+        if (level.value === "0") blend("53");
+      }
+      for (const name of [all, ...[...colors.keys()].sort()]) {
+        const button = document.createElement("button");
+        button.textContent = name;
+        if (colors.has(name)) {
+          const dot = document.createElement("i");
+          dot.style.background = colors.get(name);
+          button.prepend(dot);
+        }
+        button.onclick = () => select(button.getAttribute("aria-pressed") === "true" ? all : name);
+        classes.append(button);
+      }
+      select(all);
+      stage.onpointermove = stage.onpointerdown = ({ target }) => {
+        const group = target.closest("g");
+        if (!group) return;
+        part.value = target.dataset.name || group.dataset.class;
+        svg.querySelector(".inspect")?.classList.remove("inspect");
+        if (target.dataset.name) target.classList.add("inspect");
+      };
+      stage.onclick = (event) => {
+        const zoom = stage.classList.toggle("zoom");
+        const box = stage.getBoundingClientRect();
+        const origin = (pos, size) => Math.min(100, Math.max(0, ((1.5 * pos) / size - 0.25) * 100));
+        layers.style.transformOrigin = event.detail
+          ? origin(event.clientX - box.x, box.width) + "% " + origin(event.clientY - box.y, box.height) + "%"
+          : "center";
+        layers.style.transform = zoom ? "scale(3)" : "";
+        stage.setAttribute("aria-pressed", zoom);
+        document.querySelector("#status").textContent = zoom ? "Tap to zoom out" : "Tap to zoom in";
+      };
+      stage.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          stage.click();
+        }
+      };
+    }
+    load().catch(() => {
+      part.value = "Could not load mask. Reload to retry.";
+    });
+  </script>
+</html>

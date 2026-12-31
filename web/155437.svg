@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 960" width="1280" height="960">
+  <title>Roundabout approach · manual segmentation of frame 155437</title>
+  <desc>Pixel coordinates. Paint in document order. The last shape at a pixel gives its visible class. Tree crowns, fences and the distant pylon use their outer silhouettes.</desc>
+  <g data-class="Sky" fill="#92c5ec">
+    <rect width="1280" height="960"/>
+  </g>
+  <g data-class="Trees" fill="#21745b">
+    <path d="M128 332L141 314 146 293 153 310 160 282 165 287 170 279 176 289 182 330 187 301 196 315 200 304 205 319 209 309 213 326 211 366 217 353 222 324 228 341 232 323 238 328 242 339 249 322 255 338 260 333 268 356 279 360 289 348 298 325 303 344 307 383 312 337 316 313 326 336 331 378 336 370 341 384 344 350 348 366 353 340 359 362 363 354 372 377 375 355 379 361 386 386 395 370 406 382 407 367 418 384 422 378 432 398 435 374 439 398 445 388 451 406 456 394 459 412 468 399 470 376 479 368 487 385 495 421 496 450 503 433 513 455 522 446 531 453 537 433 543 413 543 393 549 373 557 380 561 410 568 373 577 384 582 410 581 452 592 453 599 440 610 434 621 441 627 458 634 450 645 461 660 430 665 426 675 435 685 463 698 453 708 458 717 439 726 422 734 427 745 466 755 456 766 457 774 464 786 440 797 434 807 437 819 457 822 477 835 437 846 426 854 431 864 453 870 472 881 449 891 443 903 455 912 449 925 459 938 438 950 433 944 427 952 417 971 409 979 387 986 379 996 383 1000 380 1013 385 1021 391 1028 387 1030 400 1043 405 1040 418 1049 415 1040 437 1038 459 1052 445 1062 451 1071 417 1078 402 1084 407 1093 434 1098 419 1103 392 1108 410 1116 435 1123 419 1131 412 1126 443 1136 464 1151 443 1163 437 1179 454 1188 443 1201 445 1211 458 1216 395 1223 378 1232 397 1236 428 1243 442 1251 433 1257 387 1263 403 1271 376 1280 385V542H128Z"/>
+  </g>
+  <g data-class="Verge" fill="#85c553">
+    <path d="M400 494L590 491 774 496 831 490 907 501 1043 498 1148 483 1280 489V540H400Z"/>
+  </g>
+  <g data-class="Pylon" fill="#4d426b">
+    <path d="M752 477L764 334 754 331 754 346 752 346 753 330 764 326 765 300 757 298 757 312 754 312 755 296 765 293 765 288 772 287 774 309 783 316 783 332 781 332 780 318 775 318 789 460 786 460 774 391 766 389 756 477Z"/>
+  </g>
+  <g data-class="Building" fill="#ab92bf">
+    <path d="M0 241L106 282V277H109V283L115 285V278H118V287L139 295V519H0Z"/>
+  </g>
+  <g data-class="Road" fill="#434d6c">
+    <path d="M0 541L465 520 597 520 744 516 830 513 1090 509 1280 511V960H0Z"/>
+  </g>
+  <g data-class="Curb" fill="#ffcf53">
+    <path data-name="Painted island edge" d="M833 511L924 509 1031 507 1104 505V512L1032 514 924 516 834 518Z"/>
+    <path data-name="Far curb" d="M521 519L746 516 745 521 535 524Z"/>
+  </g>
+  <g data-class="Road paint" fill="#f5f5e8">
+    <path data-name="White patches at island" d="M897 519L908 519 913 523 903 523ZM916 518L929 518 936 522 923 522ZM942 517L953 517 961 521 950 521ZM964 516L975 516 981 520 973 520ZM985 516L993 516 1002 519 995 519Z"/>
+  </g>
+  <g data-class="Sidewalk" fill="#ad86fa">
+    <path d="M0 549L460 529 456 541Q407 547 389 559L300 579 180 603 0 641Z"/>
+    <path data-name="Small splitter island" d="M539 524L613 523 650 522 726 522 655 530 631 533 607 529Z"/>
+  </g>
+  <g data-class="Curb" fill="#ffcf53">
+    <path data-name="Left curb" d="M0 640L151 608 273 584 377 562 416 548 457 540 452 545 425 551 382 567 291 589 168 619 0 662Z"/>
+    <path data-name="Splitter island edge" d="M537 524L607 526 635 528 706 522 742 520 741 524 664 532 633 535 608 530 538 526Z"/>
+  </g>
+  <g data-class="Low wall" fill="#ff8150">
+    <path data-name="Left fence footing" d="M0 571L124 559 265 542 313 536 390 529 466 522 461 535 413 543 390 554 313 566 275 569 202 580 0 613Z"/>
+    <path data-name="Far fence footing" d="M469 510L785 511 760 517 531 520 470 522Z"/>
+  </g>
+  <g data-class="Fence" fill="#786394">
+    <path data-name="Mesh fence • left" d="M0 461L267 478 292 481 300 491 314 487 314 537 147 556 0 572Z"/>
+    <path data-name="Sliding gate" d="M314 486L372 487 372 557 314 566Z"/>
+    <path d="M373 486L468 490 485 494 527 494 531 500 643 497 668 497 674 500 778 496 778 512 530 515 465 523 378 533 378 556 373 557Z"/>
+    <path data-name="Fence • right" d="M1192 490L1256 488 1280 495V525H1193Z"/>
+  </g>
+  <g data-class="Fixtures" fill="#372d51">
+    <path data-name="Street cabinet" d="M158 491L177 476 207 478 207 550 181 554 158 554Z"/>
+  </g>
+  <g data-class="Parking area" fill="#5279a1">
+    <path d="M876 554Q901 539 949 529L1110 515 1280 505V682L938 613Z"/>
+  </g>
+  <g data-class="Sidewalk" fill="#ad86fa">
+    <path d="M947 530L1116 513 1108 535 985 541 956 538Z"/>
+  </g>
+  <g data-class="Curb" fill="#ffcf53">
+    <path data-name="Raised divider • right" d="M1007 520L1105 513 1104 524 1009 530Z"/>
+    <path d="M907 558L978 556 1023 556 1105 560 1163 561 1163 569 1067 562 1019 561 969 564 907 565Z"/>
+  </g>
+  <g data-class="Verge" fill="#85c553">
+    <path d="M917 558L922 539 978 537 1017 539 1096 537 1102 550 1129 554 1067 559 998 556Z"/>
+  </g>
+  <g data-class="Low wall" fill="#ff8150">
+    <path data-name="Curved concrete wall • parking entrance" d="M980 527L980 538 945 539 923 544 921 557 906 565 894 574Q923 588 1022 608L1093 620 1222 630 1280 634V730Q1171 719 1068 695Q978 670 927 651Q886 636 876 612Q872 589 873 558Q875 548 911 538Q955 524 980 527Z"/>
+  </g>
+  <g data-class="Manhole" fill="#252d43">
+    <path d="M840 880C854 857 960 849 1016 867C1063 881 1020 909 952 914L925 917 921 911Q826 901 840 880Z"/>
+  </g>
+  <g data-class="Poles" fill="#32e9e3">
+    <path data-name="Lamp • cropped at top" d="M168 0H173Q155 263 153 553L145 554Q149 248 168 0Z"/>
+    <path data-name="Streetlight • left" d="M282 16L285 15Q273 254 277 570H268Q268 246 282 16Z"/>
+    <path data-name="Sign support • left" d="M278 376H281L285 567H281Z"/>
+    <path d="M206 417H208L210 479H208ZM394 443H396L397 529H394Z"/>
+    <path data-name="Streetlight" d="M399 238H401L403 529H400Z"/>
+    <path data-name="Cranked sign support" d="M414 541V456Q414 452 422 446V423H424V447L417 455V541Z"/>
+    <path d="M429 333H431L432 538H429ZM441 453H443L445 538H442ZM450 328H451L454 536H451ZM489 406H491L493 495H490ZM508 421H510L514 498H511Z"/>
+    <path d="M533 487H535L536 519H534ZM551 478H553L555 517H553ZM581 471H583L584 519H582ZM608 496H610L611 526H609Z"/>
+    <path data-name="Streetlight • island" d="M641 235H643L649 532H644Z"/>
+    <path data-name="No entry support" d="M640 445H642L643 528H640Z"/>
+    <path d="M704 466H706L707 524H705ZM724 464H726L727 522H725ZM751 463H754L756 521H753ZM767 430H769L770 495H767ZM855 389H856L858 505H856Z"/>
+    <path d="M903 465H905L904 519H901ZM913 390H917L920 502H915ZM951 484H953V505H951Z"/>
+    <path data-name="Directions support" d="M989 455L993 456 989 545 985 546Z"/>
+    <path d="M1025 473H1027L1029 521H1027ZM1040 465H1042L1044 514H1042ZM1058 446H1060L1063 506H1061Z"/>
+    <path data-name="Streetlight • right" d="M1134 273L1134 262Q1135 256 1141 256V259L1136 262 1144 496H1140Z"/>
+    <path d="M1165 359H1166L1172 496H1169ZM1207 374H1208L1214 493H1212Z"/>
+  </g>
+  <g data-class="Fixtures" fill="#372d51">
+    <path data-name="Lamp head" d="M154 0H169V10Z"/>
+    <path data-name="Lamp head" d="M279 10Q295 -1 311 12L304 16 289 18 286 23H280Z"/>
+    <path d="M388 233L391 231 403 235 398 241 389 237ZM422 331L425 329 433 332 429 336 423 334ZM438 326L442 325 451 327 449 329ZM487 405H496V408H487ZM506 419H513V423H506Z"/>
+    <path data-name="Twin lamp" d="M621 233Q630 226 638 230L639 234H645L648 228Q657 224 664 231L653 234H648L644 237H639L635 235Z"/>
+    <path data-name="Pole fittings" d="M646 402L652 402V396L663 398 661 402 658 402 659 406 645 409ZM640 415H653V430H640Z"/>
+    <path d="M1135 258Q1142 251 1156 255L1147 259 1135 261ZM1162 357H1170L1167 360H1163ZM1206 373H1213V376H1206Z"/>
+  </g>
+  <g data-class="Sign backs" fill="#946b53">
+    <path d="M281 373L300 370 302 464 282 464ZM418 421H428V442H418ZM442 440H451V448H442Z"/>
+    <path d="M591 492L604 485 607 492Q616 494 613 504L606 508 603 501 591 500ZM638 444L649 443 652 480 645 481 645 471 638 471ZM701 465Q705 460 708 466L708 471 701 471ZM723 462H727V479H723ZM749 462L757 461 759 485H750ZM910 462H915V475H910Z"/>
+  </g>
+  <g data-class="Signs" fill="#ff4f88">
+    <ellipse data-name="No entry" cx="642.3" cy="482.4" rx="8.4" ry="9.6"/>
+    <path data-name="Keep right" d="M914 503H919L921 516 914 515Z"/>
+    <ellipse data-name="Keep right" cx="915.5" cy="499.5" rx="5.7" ry="6.1"/>
+    <path data-name="Direction board" d="M970 447L998 448 998 458 969 456Z"/>
+    <path data-name="Direction board" d="M998 448L1014 449 1013 459 998 458Z"/>
+    <path data-name="Yield • island" d="M985 464L998 463 991 475Z"/>
+    <circle data-name="Roundabout • island" cx="991" cy="481" r="5.7"/>
+    <circle data-name="Circular restriction" cx="1026" cy="465.5" r="7"/>
+    <path data-name="Restriction plate" d="M1020 474L1033 473 1033 486 1020 486Z"/>
+    <ellipse data-name="Stopping restriction" cx="1042" cy="464.5" rx="5.6" ry="7"/>
+    <path data-name="Restriction plate" d="M1036 472H1048V476H1044V483H1039V476H1036Z"/>
+    <path d="M1060 497H1065V505H1060Z"/>
+    <circle data-name="Direction arrow" cx="1062" cy="493.5" r="5.2"/>
+    <path data-name="Yield • far right" d="M1160 449H1171L1166 460Z"/>
+    <ellipse data-name="Roundabout • far right" cx="1166" cy="468" rx="4.6" ry="5.5"/>
+  </g>
+  <g data-class="Vehicles" fill="#407dff">
+    <path data-name="Oncoming car" d="M450 550L451 528 456 518Q450 516 453 512L458 511 459 515 466 501Q468 495 476 495L512 494Q521 494 523 498L525 508Q531 504 533 511L532 514 537 530 535 547 532 554 526 558H515L511 553 470 555 467 560H453Z"/>
+    <path data-name="Distant car • partly hidden" d="M814 496L824 500 835 504 847 508 848 516 844 517 842 520 836 520 834 517 820 518Z"/>
+    <path data-name="Car ahead" d="M744 531Q744 517 751 511L758 495Q760 490 768 490L804 488Q812 488 819 496L824 503 831 505 834 510 832 514 833 519 833 548 831 553 823 553 821 556H811L810 547 770 546 769 553 759 553 758 556H745Q742 554 744 531Z"/>
+    <path data-name="Car behind the parked hatchback" d="M1098 534L1099 514 1107 507 1111 501 1128 493Q1132 491 1141 491L1176 491Q1185 491 1195 505L1207 516 1196 544 1174 551 1147 551 1144 548 1118 548 1114 552 1104 551Q1098 548 1098 534Z"/>
+    <path data-name="Parked hatchback" d="M1150 549L1155 539Q1161 531 1178 527L1182 520 1187 521 1192 523Q1202 508 1219 504L1259 501 1267 502 1274 497 1278 501 1280 501V570L1251 575Q1250 585 1236 584L1226 579 1170 578Q1147 580 1150 549Z"/>
+  </g>
+  <g data-class="Poles" fill="#32e9e3">
+    <path data-name="Curved support • roundabout approach" d="M908 389L913 392 889 411Q882 416 882 425L886 620 879 612 878 426Q878 414 887 409Z"/>
+    <path data-name="Parking post" d="M1231 548H1241L1240 636 1230 635Z"/>
+    <path data-name="Parking chain" d="M1240 562L1268 584 1280 585V587L1267 586 1240 565Z"/>
+  </g>
+  <g data-class="Signs" fill="#ff4f88">
+    <path data-name="Roundabout ahead" d="M873 295L905 239Q908 235 912 239L945 295Q948 301 941 301L877 302Q871 302 873 295Z"/>
+    <path data-name="75 m • distance plate" d="M873.5 303L944.5 302.5 945 326 874 326.5Z"/>
+    <path data-name="Yield" d="M874 334Q872 328 878 328L942 328Q948 328 946 334L914 392Q911 396 907 392Z"/>
+  </g>
+  <g data-class="Bollards" fill="#ff493b">
+    <path data-name="Divider 01" d="M184 807Q188 792 211 776L229 771 223 647Q223 640 239 644L247 777 255 778 236 808Z"/>
+    <path data-name="Divider 02" d="M329 715L344 696 354 694 354 608Q355 598 364 601L367 606 369 697 377 698 364 715Z"/>
+    <path data-name="Divider 03" d="M407 664L416 651 425 650 425 581Q427 575 434 579L437 651 441 652 434 664Z"/>
+    <path data-name="Divider 04" d="M456 632L463 624 470 624 471 565Q475 563 479 565L480 624 484 624 478 632Z"/>
+    <path data-name="Divider 05" d="M491 612L496 605 502 605 502 555Q506 549 509 555L510 605 513 605 509 612Z"/>
+    <path data-name="Divider 06" d="M518 597L523 592 528 592 528 549Q531 544 535 549L535 591 537 591 535 596Z"/>
+    <path data-name="Divider 07" d="M544 585L548 581 551 581 550 545Q553 541 556 545L557 580 559 580 557 585Z"/>
+    <path data-name="Divider 08" d="M564 576L568 572 572 572 570 539Q572 536 575 539L578 572 580 572 577 576Z"/>
+    <path data-name="Divider 09" d="M586 569L590 566 594 566 593 535Q595 532 598 535L598 566 601 566 599 569Z"/>
+    <path data-name="Divider 10" d="M608 563L613 560 616 560 615 535 619 534 620 560 623 560 620 563Z"/>
+    <path data-name="Divider 11" d="M629 557L636 553 636 529 639 529 640 553 643 553 639 557Z"/>
+    <path data-name="Divider 12" d="M648 553L653 550 653 527 656 527 657 550 661 552Z"/>
+    <path data-name="Divider 13" d="M667 549L671 546 671 525 674 525 675 546 678 548Z"/>
+    <path data-name="Divider 14" d="M690 545L694 543 694 523 697 523 697 543 700 545Z"/>
+    <path data-name="Divider 15" d="M713 541L717 539 717 521 720 521 720 539 722 541Z"/>
+    <path data-name="Divider 16 • uncertain" d="M737 539L740 536 739 520 742 520 743 537Z"/>
+  </g>
+  <g data-class="Camera car" fill="#171f33">
+    <path data-name="Lower frame obstruction" d="M0 913L240 923 482 936 841 929 1084 919 1280 909V960H0Z"/>
+  </g>
+</svg>

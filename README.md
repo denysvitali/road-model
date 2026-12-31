@@ -17,6 +17,8 @@ Choose one of 12 frames. Drag the divider in **Split** to compare the original w
 
 Click a picture to open that frame. Green boxes show signs, cyan shows lines and pink shows crossing stripes. The model can miss paint, including much of the exit arrow in the last frame. These examples include training views. See the [paint evaluation](docs/markings.md#current-paint-model) for results on held-out stretches.
 
+[Review a hand-traced segmentation of the roundabout](https://denysvitali.github.io/road-model/roundabout.html). Switch between photo, overlay and mask, zoom in or isolate a class. This is a visual reference independent of the model.
+
 ### Compare the photo and the 3D scene
 
 [![A roundabout approach in the camera and the reconstructed view](docs/examples/roundabout.jpg)](https://denysvitali.github.io/road-model/#155437/compare)
