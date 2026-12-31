@@ -42,6 +42,8 @@ const PLACE_WEIGHT: f32 = 2.0;
 const VIEW_WEIGHT: f32 = 0.7;
 /// Share of painted direction boards to keep. There are so many that all blue signs look like one.
 const BOARDS: f32 = 0.15;
+/// Share of the real signs in training that are of no kind we know.
+const OTHER: f32 = 0.1;
 
 /// A candidate and what is around it, enlarged or shrunk to one size.
 pub struct Crop {
@@ -281,9 +283,30 @@ pub struct Batch {
     pixels: Vec<f32>,
     /// 1 for a sign, -1 for something else.
     signs: Vec<f32>,
-    kinds: Vec<Option<Kind>>,
+    kinds: Vec<Says>,
     /// Where they are exactly, for painted signs. The boxes of others are not that good.
     places: Vec<Option<[f32; 4]>>,
+}
+
+/// What a sign in training says.
+#[derive(Clone, Copy)]
+enum Says {
+    Kind(Kind),
+    /// A person saw that it is none of the kinds.
+    Other,
+    /// Nobody told.
+    Unknown,
+}
+
+impl Says {
+    /// How sure the judge should be of each kind. For a sign that is of none it should waver between all.
+    fn shares(self) -> Vec<f32> {
+        match self {
+            Self::Kind(kind) => (0..KINDS.len()).map(|k| f32::from(u8::from(k == kind))).collect(),
+            Self::Other => vec![1.0 / KINDS.len() as f32; KINDS.len()],
+            Self::Unknown => vec![0.0; KINDS.len()],
+        }
+    }
 }
 
 impl Learner for Judge {
@@ -294,18 +317,13 @@ impl Learner for Judge {
         let count = batch.signs.len();
         let input = Tensor::from_data(TensorData::new(batch.pixels, [count, 3, SIDE, SIDE]), device);
         let signs = Tensor::<2>::from_data(TensorData::new(batch.signs, [count, 1]), device);
-        let mut said = vec![0.0f32; count * KINDS.len()];
-        for (i, kind) in batch.kinds.iter().enumerate() {
-            if let Some(kind) = kind {
-                said[i * KINDS.len() + kind] = 1.0;
-            }
-        }
+        let said: Vec<f32> = batch.kinds.iter().flat_map(|kind| kind.shares()).collect();
         let placed = batch.places.iter().flatten().count().max(1) as f32;
         let care = batch.places.iter().map(|place| f32::from(u8::from(place.is_some()))).collect();
         let care = Tensor::<2>::from_data(TensorData::new(care, [count, 1]), device);
         let places: Vec<f32> = batch.places.iter().flat_map(|place| place.unwrap_or_default()).collect();
         let places = Tensor::<2>::from_data(TensorData::new(places, [count, 4]), device);
-        let known = batch.kinds.iter().flatten().count().max(1) as f32;
+        let known = batch.kinds.iter().filter(|kind| !matches!(kind, Says::Unknown)).count().max(1) as f32;
         let said = Tensor::<2>::from_data(TensorData::new(said, [count, KINDS.len()]), device);
         let output = self.forward(input);
         let is_sign = -log_sigmoid(output.clone().slice([0..count, 0..1]) * signs).mean();
@@ -326,7 +344,7 @@ pub fn train(drives: &[Drive], signs: &Path, start: Option<&Path>, output: &Path
     let scenery: Backgrounds = backgrounds(drives, 0.25)?;
     let mut painter = Painter::new(art::load(signs)?, scenery, 4)?;
     let mut rng = Rng::with_seed(6);
-    // Real signs by kind, those of unknown kind last, so that rare kinds come up as well.
+    // Real signs by kind, those of no kind first, so that rare kinds come up as well.
     let mut by_kind: BTreeMap<Option<Kind>, Vec<Crop>> = BTreeMap::new();
     for (crop, kind) in real {
         by_kind.entry(kind).or_default().push(crop);
@@ -340,15 +358,17 @@ pub fn train(drives: &[Drive], signs: &Path, start: Option<&Path>, output: &Path
                 let group = if i % 4 == 2 { &others } else { &faint };
                 batch.pixels.extend(group[rng.usize(..group.len())].varied(true, &mut rng).0);
                 batch.signs.push(-1.0);
-                batch.kinds.push(None);
+                batch.kinds.push(Says::Unknown);
                 batch.places.push(None);
                 continue;
             }
             batch.signs.push(1.0);
             if i % 4 == 0 {
-                let (kind, crops) = &real[rng.usize(..real.len())];
+                // Those of no kind are many sorts in one.
+                let group = if rng.f32() < OTHER { 0 } else { rng.usize(..real.len()) };
+                let (kind, crops) = &real[group];
                 batch.pixels.extend(crops[rng.usize(..crops.len())].varied(false, &mut rng).0);
-                batch.kinds.push(*kind);
+                batch.kinds.push(kind.map_or(Says::Other, Says::Kind));
                 batch.places.push(None);
                 continue;
             }
@@ -362,7 +382,7 @@ pub fn train(drives: &[Drive], signs: &Path, start: Option<&Path>, output: &Path
             let (crop, kind) = painted.pop().expect("just filled");
             let (pixels, place) = crop.varied(false, &mut rng);
             batch.pixels.extend(pixels);
-            batch.kinds.push(kind);
+            batch.kinds.push(kind.map_or(Says::Unknown, Says::Kind));
             // Real signs in the background come without a kind, and their boxes aren't exact.
             batch.places.push(kind.map(|_| place));
         }

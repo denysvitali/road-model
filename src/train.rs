@@ -36,8 +36,9 @@ const SLOW: f64 = 20.0;
 /// Random pieces per frame there, and the chance of one elsewhere.
 const STREET: usize = 2;
 const MOTORWAY: f32 = 0.35;
-/// Chance of a motorway frame to become a view of the road from above. One is much like the next.
-const ROADS: f64 = 0.2;
+/// Chance of a motorway frame to become a view of the road from above. One is much like the next, and
+/// each takes 0.9 MB.
+const ROADS: f64 = 0.08;
 /// Time between lines of the log and saved models.
 const REPORT: Duration = Duration::from_secs(20);
 

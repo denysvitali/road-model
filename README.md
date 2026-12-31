@@ -3,7 +3,7 @@
 Finds street signs and road markings in drive videos and puts them on the map, to enrich
 [fsdviz](https://github.com/denysvitali/fsdviz). All Rust, including training.
 
-**Now:** of the signs in Tesla dashcam video it sees 74 %, reads 60 % and puts half on the map. It also maps the paint on the road, some 90 % of it, and the lanes: on a motorway in good light their number is right 67 % of the time and off by at most one 97 %. Driving into a low sun it still misses most lanes.
+**Now:** of the signs in Tesla dashcam video it sees 77 %, reads 65 % and puts half on the map, by day and by night. It also maps the paint on the road and the lanes: on motorways their number is mostly right 64 to 72 % of the time and off by at most one 97 %, but one drive has [far less](docs/markings.md#lanes) where there are three. In city streets and into a low sun it still misses most lanes.
 
 ```sh
 mise install
@@ -28,7 +28,7 @@ Videos must be fragmented MP4 with H.264 and [Tesla's telemetry](https://github.
 - [x] Calibrate the camera from the footage
 - [x] Locate a sign from its boxes in several frames, with an error estimate
 - [x] Scoring tool
-- [x] Hand-checked test stretches: city, main road, motorway, tunnel
+- [x] Hand-checked test stretches: city, main road, motorway, tunnel, night
 - [x] Sign finder, small enough to train on a CPU
 - [x] Follow signs from frame to frame, and judge them by all their views
 - [x] Tell signs apart

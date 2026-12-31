@@ -22,15 +22,25 @@ The network learns from [made-up markings](../src/roadwork.rs) on real roads, ha
 
 ## Results
 
-19 views with 98 markings, sides of the road included. Paint counts as found within 15 cm. "Any" is paint of whatever class.
+On the first two drives 19 views with 98 markings, sides of the road included. Paint counts as found within 15 cm. "Any" is paint of whatever class. Before and after 60 min of training with 102 reviewed views of three new drives:
 
 | | First drive, found | right | Village on the second drive, found | right |
 | --- | --- | --- | --- | --- |
-| Any | 92 % | 89 % | 88 % | 90 % |
-| Lines | 92 % | 87 % | 86 % | 92 % |
-| Zebra | 100 % | 70 % | 94 % | 81 % |
-| Hatched areas | 100 % | 96 % | 91 % | 90 % |
-| Stop | 38 % | 100 % | | |
+| Any | 92 → 94 % | 89 → 89 % | 88 → 88 % | 90 → 85 % |
+| Lines | 92 → 92 % | 87 → 88 % | 86 → 87 % | 92 → 90 % |
+| Zebra | 100 → 100 % | 70 → 64 % | 94 → 93 % | 81 → 81 % |
+| Hatched areas | 100 → 100 % | 96 → 97 % | 91 → 71 % | 90 → 92 % |
+| Stop | 38 → 93 % | 100 → 47 % | | |
+
+And 22 views from the test stretches of the new drives:
+
+| "Any" | Found | Right |
+| --- | --- | --- |
+| City | 100 → 99 % | 82 → 88 % |
+| Long drive | 94 → 92 % | 78 → 85 % |
+| Night | 100 → 85 % | 69 → 93 % |
+
+These were labelled on top of what the older model saw, adding what it missed. So "found" flatters that model, while "right" is fair. At night it took streaks of light on the road for lines, and that is mostly gone.
 
 How "any" got there, with a view half as wide:
 
@@ -46,18 +56,25 @@ Independent check: dashes on Italian motorways are 12.00 m apart. Of 735 dashed 
 
 ### Lanes
 
-The number of lanes beside the car, against `lanes` in OpenStreetMap, at every frame on motorways with three:
+The number of lanes beside the car, against `lanes` in OpenStreetMap, at every frame. Before and after the training with the new drives:
 
 | | Frames | Right | Off by one at most |
 | --- | --- | --- | --- |
-| Second drive | 3830 | 67 % | 97 % |
-| First drive, into a low sun | 1111 | 8 % | 36 % |
+| Second drive, motorway with 3 | 3830 | 67 → 72 % | 97 → 97 % |
+| Second drive, main road with 2 | 323 | 43 → 55 % | 80 → 86 % |
+| Long drive, motorway with 2 | 2384 | 62 → 64 % | 97 → 98 % |
+| Long drive, motorway with 3 | 559 | 26 → 27 % | 71 → 74 % |
+| Long drive, main road with 2 | 283 | 68 → 74 % | 91 → 94 % |
+| Night, main road with 2 | 158 | 45 → 34 % | 91 → 94 % |
+| First drive, motorway with 3, into a low sun | 1111 | 8 → 14 % | 36 → 36 % |
 
-Most mistakes on the second drive are one lane too many. On the first one the paint can hardly be told from the glare. [lanes.rs](../src/lanes.rs) looks again for bits of paint in a row where it has few clear lines, which took "off by one" there from 22 % to 36 %, but the network has to see more of it first. Another 50 min of training on the wide view found more paint, but also more that isn't, and fewer right lanes on the second drive (59 %), so that model was dropped. The rules for lanes were tried out on these drives.
+These are whole drives, so most of the frames are near ones used in training. The older model had never seen the long drive and the night.
+
+At night the edge of the road is often missing now. In the city there are too few frames to tell, and mostly no lanes at all. Into the low sun the paint can hardly be told from the glare. [lanes.rs](../src/lanes.rs) looks again for bits of paint in a row where it has few clear lines, but the network has to see more of it first. The rules for lanes were tried out on the first two drives.
 
 Known flaws:
 
 - Plants on traffic islands still pass for paint now and then, mostly next to a crossing.
-- The test has just two pieces of one stop line, and no arrows or give-way lines, so nobody knows how good these are.
+- The test has just one stop line and one arrow, and no give-way lines, so nobody knows how good these are. Double bars that slow drivers down pass for stop lines, and the teeth of a speed bump for a zebra crossing.
 - Worn crossings are missed: of 19 mapped ones with stripes in the photos, `marking` has [16](osm.md). Some of them are in reviewed views.
 - Hills and crests shift what is far ahead, because the road is taken to be flat.
