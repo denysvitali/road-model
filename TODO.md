@@ -7,12 +7,14 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
 - **Paint and lanes:** paint F1 rose from 87.84 to 88.45 % on 51 test views. With the previous network the lane count was right 84 % of the time on most motorways and 78 % on main roads at night. [Details](docs/markings.md)
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
-- The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) can use the predicted mask for vehicles, posts, curved walls, guardrails, curbs and supplementary sign panels.
+- The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
+- [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.
 - The [21-class model](docs/segmentation.md) trained on 51 frames. Across 15 held-out views, mean IoU averaged over four drives rose from 42.2% to 44.8%. Most of the gain was on wet roads.
 
 ## Next
 
-- [ ] Measure depth repeatability across more frame pairs with `track::Pose`. One signpost differed by 4.2 m. Handle slopes and partial occlusion before mapping mask geometry.
+- [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
+- [ ] Label more parking areas, sidewalks and verges on training roads. Reprojected parking IoU was below 1% where measurable.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
 - [ ] Low sun: right number of lanes 25 % of the time. Review more views against the sun of drive 1, outside its test stretches, and train the paint network on them
 - [ ] A new drive only for testing. The rules for lanes were chosen on the first five drives, so their scores flatter

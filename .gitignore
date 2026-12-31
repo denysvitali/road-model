@@ -10,6 +10,7 @@
 !/data/judge.model
 !/data/paint.model
 !/data/segment.model
+!/data/depth.model
 !/data/dino.safetensors
 # Only drives 1–5 have public labels. They hold pixels and times, no places.
 !/data/drive[1-5]/

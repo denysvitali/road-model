@@ -1,4 +1,4 @@
-import { colors, outline, paintPath, projector, render } from "./world.js";
+import { colors, materials, outline, paintPath, projector, render } from "./world.js";
 import { displayMask, maskControls } from "./mask.js";
 const frames = [
   [514326, "Zebra crossing"],
@@ -49,6 +49,14 @@ const title = (kind) => {
   return name[0].toUpperCase() + name.slice(1);
 };
 
+function selectedScene({ learned_signs, ...scene }) {
+  if ($("learned").checked) {
+    scene.signs = learned_signs;
+    scene.learned_depth = true;
+  }
+  return scene;
+}
+
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   canvas.style.background = mode === "world" || mode === "compare" ? "#101519" : "transparent";
@@ -59,21 +67,34 @@ function draw() {
   $("results").replaceChildren();
   $("legend").replaceChildren();
   $("objects").replaceChildren();
+  $("materials").replaceChildren();
+  $("groundLayer").hidden = true;
   $("save").disabled = true;
   $("count").textContent = "–";
   $("percent").textContent = $("level").value + "%";
   const entry = results[sceneType()].get(frames[index][0]);
   if (!entry) return;
-  const { camera, markings, signs, structures } = entry.result;
+  const { camera, markings, signs, structures, surfaces = {} } = selectedScene(entry.result);
   const project = projector(camera);
   $("save").disabled = false;
   const visible = signs.filter(({ score }) => score * 100 >= $("level").value);
   const world = mode === "world" || mode === "compare";
   const objects = $("roadside").checked ? structures : [];
   if (world) {
+    $("groundLayer").hidden = !Object.keys(surfaces).length;
+    $("parkingNote").hidden = !$("ground").checked || !surfaces.parking;
+    for (const [kind, color] of Object.entries(materials)) {
+      if (!surfaces[kind]) continue;
+      const key = document.createElement("span");
+      const swatch = document.createElement("i");
+      swatch.style.backgroundColor = color;
+      key.append(swatch, title(kind));
+      $("materials").append(key);
+    }
     render(
       ctx,
       camera,
+      $("ground").checked ? surfaces : {},
       $("paint").checked ? markings : {},
       objects,
       $("signs").checked ? visible : [],
@@ -114,6 +135,8 @@ function draw() {
     pixels: [x, y, w, h],
     score,
     kind,
+    centre,
+    depth_error,
   } of visible) {
     const label = title(kind);
     const row = document.createElement("div");
@@ -128,7 +151,12 @@ function draw() {
     }
     const confidence = document.createElement("span");
     confidence.textContent = Math.round(score * 100) + "%";
-    row.append(crop, label, confidence);
+    const details = document.createElement("div");
+    const distance = document.createElement("div");
+    distance.className = "range";
+    distance.textContent = centre[2].toFixed(1) + " ± " + depth_error.toFixed(1) + " m";
+    details.append(label, distance);
+    row.append(crop, details, confidence);
     $("results").append(row);
     if (world || !$("signs").checked) continue;
     ctx.strokeStyle = ctx.fillStyle = "#c3fb65";
@@ -263,7 +291,11 @@ $("prev").onclick = () => select(index - 1);
 $("next").onclick = () => select(index + 1);
 $("source").onload = draw;
 $("retry").onclick = refresh;
-for (const id of ["level", "signs", "paint", "roadside"]) $(id).oninput = draw;
+for (const id of ["level", "signs", "paint", "roadside", "ground"]) $(id).oninput = draw;
+$("learned").onchange = () => {
+  $("depthNote").hidden = !$("learned").checked;
+  draw();
+};
 document.onkeydown = (e) => {
   if (e.target.type === "range" || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "ArrowRight") select(index + 1);
@@ -319,7 +351,7 @@ $("save").onclick = () => {
   const entry = results[sceneType()].get(frames[index][0]);
   if (!entry) return;
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(entry.result)], { type: "application/json" }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(selectedScene(entry.result))], { type: "application/json" }));
   a.download = index === samples ? "scene.json" : "scene-" + entry.id + ".json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);

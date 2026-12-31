@@ -31,8 +31,12 @@ pub struct Structure {
     pub depth_error: [f64; 2],
 }
 
+pub(crate) fn depth_error(z: f64) -> f64 {
+    12.0 * z * z / (camera::HEIGHT * camera::FOCAL)
+}
+
 fn structure(kind: Kind, base: [[f64; 3]; 2], height: f64, width: f64) -> Structure {
-    let depth_error = base.map(|[_, _, z]| 12.0 * z * z / (camera::HEIGHT * camera::FOCAL));
+    let depth_error = base.map(|[_, _, z]| depth_error(z));
     Structure { kind, striped: false, base, height, width, depth_error }
 }
 

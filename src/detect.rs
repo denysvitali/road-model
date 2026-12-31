@@ -38,7 +38,7 @@ impl Boxes {
             (pixels.map(|v| (v * 10.0).round() / 10.0), (score * 1000.0).round() / 1000.0)
         };
         let find = |_, image: &_| model.find(image, FAINTEST, &Device::flex()).into_iter().map(tidy).collect();
-        each_frame(path, wanted, find).map(Self)
+        each_frame(path, usize::MAX, wanted, find).map(Self)
     }
 
     pub fn read(path: &Path) -> Result<Self> {
@@ -59,7 +59,7 @@ impl Boxes {
     /// The same after the judge has looked at each: only what may be a sign, and where exactly it is.
     pub fn judged<'a>(&self, path: &Path, judge: &Judge, poses: &'a [Pose]) -> Result<Vec<Frame<'a>>> {
         let wanted = |time: f64| self.0.contains_key(&video::millis(time));
-        let mut opinions = each_frame(path, wanted, |ms, image| {
+        let mut opinions = each_frame(path, usize::MAX, wanted, |ms, image| {
             let crops: Vec<_> = self.0[&ms].iter().map(|(pixels, _)| Crop::new(image, pixels)).collect();
             judge.look(&crops, &Device::flex())
         })?;
@@ -80,12 +80,13 @@ impl Boxes {
 }
 
 /// Does some work on each frame that `wanted` accepts, one frame per thread. By milliseconds.
-fn each_frame<T: Send>(
+pub(crate) fn each_frame<T: Send>(
     path: &Path,
+    max_threads: usize,
     wanted: impl FnMut(f64) -> bool,
     work: impl Fn(u64, &RgbImage) -> T + Sync,
 ) -> Result<BTreeMap<u64, T>> {
-    let threads = std::thread::available_parallelism()?.get();
+    let threads = std::thread::available_parallelism()?.get().min(max_threads.max(1));
     let done = Mutex::new(BTreeMap::new());
     let (sender, frames) = sync_channel::<(f64, RgbImage)>(threads);
     let frames = Mutex::new(frames);

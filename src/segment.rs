@@ -40,14 +40,20 @@ pub const PALETTE: [(&str, u32); 21] = [
     ("Guardrail", 0xd59336),
 ];
 const CLASSES: usize = PALETTE.len();
+pub(crate) const ROAD: u8 = 0;
 const SKY: u8 = 1;
+pub(crate) const VERGE: u8 = 3;
 pub(crate) const WALL: u8 = 6;
+pub(crate) const SIDEWALK: u8 = 7;
 pub(crate) const CURB: u8 = 8;
+pub(crate) const PARKING: u8 = 9;
+pub(crate) const PAINT: u8 = 10;
 pub(crate) const POLE: u8 = 11;
 const FIXTURE: u8 = 12;
 pub(crate) const SIGN: u8 = 14;
 pub(crate) const VEHICLE: u8 = 15;
 pub(crate) const BOLLARD: u8 = 16;
+pub(crate) const MANHOLE: u8 = 17;
 pub(crate) const GUARDRAIL: u8 = 20;
 // Sparse labels get more weight during training. Cap the effect of uncertain outlines.
 const WEIGHT: [f32; CLASSES] = [1., 1., 1.3, 2., 2., 3., 3., 3., 5., 3., 4., 6., 6., 5., 6., 4., 7., 5., 5., 2., 3.];

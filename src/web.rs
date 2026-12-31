@@ -4,6 +4,7 @@
 // Shared native modules also expose training and mapping helpers.
 #[allow(dead_code)]
 mod camera;
+mod geometry;
 #[allow(dead_code)]
 mod ground;
 #[allow(dead_code)]
@@ -31,6 +32,7 @@ pub struct Detector {
     finder: Finder,
     judge: Judge,
     paint: Reader,
+    depth: scene::depth::Depth,
     segmenter: segment::Segmenter,
     context: Option<segment::Dino>,
 }
@@ -48,6 +50,7 @@ impl Detector {
             finder: Finder::new(&device).load_record(record(include_bytes!("../data/finder.model"))?),
             judge: Judge::new(&device).load_record(record(include_bytes!("../data/judge.model"))?),
             paint: Reader::new(&device).load_record(record(include_bytes!("../data/paint.model"))?),
+            depth: scene::depth::Depth::new(&device).load_record(record(include_bytes!("../data/depth.model"))?),
             segmenter: segment::Segmenter::new(&device).load_record(record(include_bytes!("../data/segment.model"))?),
             context: None,
         })
@@ -71,9 +74,15 @@ impl Detector {
 
     pub fn detect(&self, jpeg: &[u8], labels: &[u8]) -> Result<String, JsError> {
         let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)?.into_rgb8();
-        let scene =
-            scene::extract(&image, &self.finder, &self.judge, &self.paint, (!labels.is_empty()).then_some(labels))
-                .map_err(|e| JsError::new(&e.to_string()))?;
+        let scene = scene::extract(
+            &image,
+            &self.finder,
+            &self.judge,
+            &self.paint,
+            Some(&self.depth),
+            (!labels.is_empty()).then_some(labels),
+        )
+        .map_err(|e| JsError::new(&e.to_string()))?;
         Ok(serde_json::to_string(&scene)?)
     }
 }

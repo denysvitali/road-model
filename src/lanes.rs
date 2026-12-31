@@ -1,7 +1,8 @@
 //! Lines along the road. The road is unrolled along the way the car took, so that lines are
 //! almost straight, and each is followed as far as it goes. Traffic keeps to the right.
 
-use crate::atlas::{YELLOW, blue, road_blue, simplify};
+use crate::atlas::{YELLOW, blue, road_blue};
+use crate::geometry::simplify;
 use crate::ground::{COLUMN, COLUMNS, NEAR, ROW, ROWS, Tilt, View};
 use crate::paint::{COARSE, Paint};
 use crate::track::{LocalFrame, Pose};

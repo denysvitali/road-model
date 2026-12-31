@@ -112,6 +112,12 @@
         <div class="panel">
           <label><input id="useMask" type="checkbox" />Use mask geometry</label>
           <p id="geometryNote"></p>
+          <div id="groundLayer" hidden>
+            <label><input id="ground" type="checkbox" checked />Ground surfaces</label>
+            <div id="materials"></div>
+            <p>Dark grid areas have no surface estimate.</p>
+            <p id="parkingNote" hidden>Parking areas are tentative. They rarely matched the hand-drawn outlines in testing.</p>
+          </div>
           <label><input id="roadside" type="checkbox" checked />Scene objects</label>
           <div id="objects"></div>
           <p>Nearest depth per type. ± shows sensitivity to a 12 px shift of the road contact point.</p>
@@ -121,6 +127,8 @@
           <label><input id="signs" type="checkbox" checked /> Traffic signs <span id="count"></span></label>
           <label class="threshold" for="level">Min. sign confidence <output id="percent">90%</output></label>
           <input type="range" min="10" max="100" value="90" id="level" />
+          <label class="depth"><input id="learned" type="checkbox" />Learned sign depth</label>
+          <p id="depthNote" hidden>Experimental. Large errors increased in testing. Raise the 3D camera to compare.</p>
           <div id="results"></div>
         </div>
         <div class="panel">

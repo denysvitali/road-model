@@ -295,19 +295,37 @@ input[type="checkbox"] {
 #percent {
   color: var(--accent);
 }
-#legend {
+.depth {
+  margin-top: 14px;
+  font-size: 14px;
+}
+.range {
+  color: var(--muted);
+  font: 12px ui-monospace, monospace;
+  margin-top: 4px;
+}
+#legend,
+#materials {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 16px;
   margin-top: 16px;
   font-size: 14px;
 }
-#legend i {
+#legend i,
+#materials i {
   display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: 3px;
   margin-right: 7px;
+}
+#materials {
+  margin-top: 10px;
+  font-size: 13px;
+}
+#groundLayer {
+  margin: 15px 0;
 }
 p {
   font-size: 13px;

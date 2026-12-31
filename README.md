@@ -37,13 +37,19 @@ The model combines [DINOv2](https://huggingface.co/facebook/dinov2-with-register
 
 [Compare the roundabout](https://denysvitali.github.io/road-model/#155437/compare/mask) or choose **Compare in 3D** from any mask. Drag the divider or select **Side by side**. The [movable 3D view](https://denysvitali.github.io/road-model/#155437/world/mask) lets you raise the camera or shift sideways. Grid lines are 2 m apart. The renderer uses the scene geometry and [sign graphics](assets/signs). It has no access to the source photo.
 
-**Use mask geometry** traces curved walls, curbs and guardrails and places vehicles, poles and bollards at their estimated ground contacts. The sign and paint models supply individual sign faces and road markings. Closely aligned signs with compatible depth estimates can share one post. A blank panel under a sign indicates a possible supplementary plate with unknown text. Uncheck the option for the faster [edge detector](https://denysvitali.github.io/road-model/#2729611/compare), which skips segmentation and vehicles.
+**Use mask geometry** traces curved walls, curbs and guardrails and places vehicles, poles and bollards at their estimated ground contacts. Raise the camera and toggle **Ground surfaces** to see the road, sidewalk, verge and parking areas. The dark grid shows where the model has no surface estimate. Uncheck **Use mask geometry** for the faster [edge detector](https://denysvitali.github.io/road-model/#2729611/compare), which skips segmentation and vehicles.
+
+The sign and paint models supply individual sign faces and road markings. Closely aligned signs with compatible depth estimates can share one post. A blank panel under a sign indicates a possible supplementary plate with unknown text.
+
+When projected back into the photo, the reconstructed road reached 89.8–93.1% overlap with hand-drawn labels across four held-out sets. Sidewalks and verges were less consistent. Parking stayed below 1% where measurable. [See the surface results](docs/segmentation.md#do-the-surfaces-line-up-with-the-photo)
 
 The reconstruction assumes flat ground and [one calibrated camera](src/camera.rs). Hidden or clipped objects can disappear, including the parked cars on the right. Vehicle length is estimated at 2.2 times visible width, with all vehicles aligned to the camera. Sign supports and surface styles are illustrative. Buildings and vegetation are only shown in the mask.
 
-**Save full scene JSON** exports all candidates before display filters. The `scene` command produces the same format. Coordinates are metres right, up from the road and ahead. Each structure has two endpoints (identical for posts, far and near for vehicles), height and width. Paint cells are rectangles given by left, far, right and near.
+**Save full scene JSON** exports all candidates before display filters, using the selected sign depth method. The `scene` command produces the same format. Coordinates are metres right, up from the road and ahead. Each structure has two endpoints (identical for posts, far and near for vehicles), height and width. Paint cells are rectangles given by left, far, right and near. The `surfaces` polygons use vertices of the form `[right, ahead, depth_error]` in metres.
 
-Sign depth uses typical sign sizes. If an estimated wall would hide a sign, we move it forward along the viewing ray and set `wall_limited`. For signs, `depth_error` includes size and pixel uncertainty and any such adjustment. For roadside structures, it estimates how much depth changes for a 12 px contact error. A close visual match can still be metres off in depth. [Geometry and limitations](docs/segmentation.md#reconstruct-a-scene)
+Sign depth defaults to typical sign sizes. Toggle **Learned sign depth** to try a correction learned from 501 sign tracks. On 60 matched pairs from held-out roads, the median gap between two estimates of the same sign with mask geometry fell from 6.33 to 6.17 m. The 90th percentile rose from 16.43 to 19.35 m, so the correction stays experimental. [Training and results](docs/depth.md)
+
+If an estimated wall would hide a sign, we move it forward along the viewing ray and set `wall_limited`. For signs, `depth_error` includes size and pixel uncertainty and any such adjustment. For roadside structures and ground vertices, it estimates how much depth changes for a 12 px contact error. A close visual match can still be metres off in depth. [Geometry and limitations](docs/segmentation.md#reconstruct-a-scene)
 
 ## Command line
 

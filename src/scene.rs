@@ -1,5 +1,8 @@
 //! One camera-local scene. Coordinates are metres right, up from the road, and ahead.
 
+pub mod depth;
+pub(crate) mod surfaces;
+
 use std::collections::BTreeMap;
 
 use burn::tensor::Device;
@@ -23,9 +26,25 @@ pub struct Scene {
     camera: Camera,
     mask_geometry: bool,
     signs: Vec<Sign>,
+    learned_depth: bool,
+    // The worker returns both variants to switch instantly. Save only the selected one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    learned_signs: Option<Vec<Sign>>,
     structures: Vec<Structure>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    surfaces: surfaces::Ground,
     /// Opposite corners of paint cells [left, far, right, near] on the road.
     markings: BTreeMap<&'static str, Vec<[f64; 4]>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Scene {
+    pub fn select_depth(&mut self) {
+        if let Some(signs) = self.learned_signs.take() {
+            self.signs = signs;
+            self.learned_depth = true;
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -36,7 +55,7 @@ struct Camera {
     size: (u32, u32),
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Sign {
     pixels: PixelBox,
     score: f32,
@@ -54,7 +73,7 @@ struct Sign {
 }
 
 /// A supplementary panel has no inferred wording. It shares its parent's depth.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Plate {
     pixels: PixelBox,
     centre: [f64; 3],
@@ -147,8 +166,12 @@ impl Sign {
     }
 
     fn place_at(&mut self, depth: f64) {
-        let [x, y, w, h] = self.pixels;
         self.depth_error = self.depth_error.hypot(self.centre[2] - depth);
+        self.project_at(depth);
+    }
+
+    fn project_at(&mut self, depth: f64) {
+        let [x, y, w, h] = self.pixels;
         self.centre = camera::at_depth([x + w / 2., y + h / 2.], depth);
         self.width = camera::length(w, depth);
         self.height = camera::length(h, depth);
@@ -186,9 +209,18 @@ impl Sign {
     }
 }
 
-/// Adjacent faces of one assembly should remain together as the viewer moves.
 /// Use the nearest compatible depth so no face moves back through a wall.
-fn stacks(signs: &mut [Sign], labels: &[u8]) {
+fn align(signs: &mut [Sign], group: &[usize]) {
+    let depth = group.iter().map(|&i| signs[i].centre[2]).fold(f64::INFINITY, f64::min);
+    for &i in group {
+        signs[i].stack = Some(group[0]);
+        signs[i].place_at(depth);
+    }
+}
+
+/// Identify a shared support once. Changing the depth estimator should
+/// move the assembly together, even if the two face sizes disagree.
+fn stacks(signs: &mut [Sign], mut learned: Option<&mut [Sign]>, labels: &[u8]) {
     let mut candidates: Vec<_> = (0..signs.len())
         .filter(|&i| !matches!(signs[i].kind, None | Some("direction")) && signs[i].anchor(labels).is_some())
         .collect();
@@ -201,10 +233,9 @@ fn stacks(signs: &mut [Sign], labels: &[u8]) {
             group.push(above);
         }
         if group.len() > 1 {
-            let depth = group.iter().map(|&i| signs[i].centre[2]).fold(f64::INFINITY, f64::min);
-            for i in group {
-                signs[i].stack = Some(top);
-                signs[i].place_at(depth);
+            align(signs, &group);
+            if let Some(adjusted) = learned.as_deref_mut() {
+                align(adjusted, &group);
             }
         }
     }
@@ -219,14 +250,7 @@ fn painted(cells: &[Paint], x: i32, y: i32) -> bool {
         && cells[row as usize / COARSE * (COLUMNS / COARSE) + col as usize / COARSE] != Paint::Nothing
 }
 
-pub fn extract(
-    image: &RgbImage,
-    finder: &Finder,
-    judge: &Judge,
-    reader: &Reader,
-    mask: Option<&[u8]>,
-) -> anyhow::Result<Scene> {
-    camera::check_size(image.dimensions())?;
+fn faces(image: &RgbImage, finder: &Finder, judge: &Judge) -> Vec<Sign> {
     let device = Device::flex();
     let crops: Vec<_> = finder.find(image, 0.15, &device).iter().map(|(pixels, _)| Crop::new(image, pixels)).collect();
     let mut opinions = judge.look(&crops, &device);
@@ -237,22 +261,50 @@ pub fn extract(
             signs.push(Sign::new(opinion.pixels, opinion.score(), verdict(&[&opinion]).kind));
         }
     }
-    let cells = reader.read(&View::new(image), &device);
-    let structures = match mask {
-        Some(labels) => roadside::reconstruct(image, labels)?,
-        None => roadside::detect(image, |x, y| painted(&cells, x, y)),
-    };
-    for sign in &mut signs {
-        sign.keep_visible(&structures);
+    signs
+}
+
+fn constrain(signs: &mut [Sign], mut learned: Option<&mut [Sign]>, structures: &[Structure], mask: Option<&[u8]>) {
+    for faces in std::iter::once(&mut *signs).chain(learned.as_deref_mut()) {
+        for sign in faces.iter_mut() {
+            sign.keep_visible(structures);
+        }
     }
     if let Some(labels) = mask {
         for i in 0..signs.len() {
             signs[i].plate = signs[i]
                 .panel(labels)
                 .filter(|p| !signs.iter().any(|s| s.score >= 0.5 && overlap(&p.pixels, &s.pixels) > 0.4));
+            if let Some(adjusted) = learned.as_deref_mut() {
+                let face = &mut adjusted[i];
+                face.plate = signs[i].plate.as_ref().map(|p| Plate::new(p.pixels, face.centre[2], face.depth_error));
+            }
         }
-        stacks(&mut signs, labels);
+        stacks(signs, learned, labels);
     }
+}
+
+pub fn extract(
+    image: &RgbImage,
+    finder: &Finder,
+    judge: &Judge,
+    reader: &Reader,
+    depth: Option<&depth::Depth>,
+    mask: Option<&[u8]>,
+) -> anyhow::Result<Scene> {
+    camera::check_size(image.dimensions())?;
+    let mut signs = faces(image, finder, judge);
+    let cells = reader.read(&View::new(image), &Device::flex());
+    let structures = match mask {
+        Some(labels) => roadside::reconstruct(image, labels)?,
+        None => roadside::detect(image, |x, y| painted(&cells, x, y)),
+    };
+    let mut learned_signs = depth.map(|net| {
+        let mut adjusted = signs.clone();
+        net.apply(&mut adjusted);
+        adjusted
+    });
+    constrain(&mut signs, learned_signs.as_deref_mut(), &structures, mask);
     let mut markings = BTreeMap::new();
     for (i, kind) in cells.into_iter().enumerate() {
         if kind == Paint::Nothing {
@@ -265,7 +317,17 @@ pub fn extract(
         markings.entry(kind.name()).or_insert_with(Vec::new).push([left, far, right, near]);
     }
     let camera = Camera { centre: camera::CENTRE, focal: camera::FOCAL, height: camera::HEIGHT, size: camera::SIZE };
-    Ok(Scene { camera, mask_geometry: mask.is_some(), signs, structures, markings })
+    let surfaces = mask.map(surfaces::project).unwrap_or_default();
+    Ok(Scene {
+        camera,
+        mask_geometry: mask.is_some(),
+        signs,
+        structures,
+        markings,
+        surfaces,
+        learned_depth: false,
+        learned_signs,
+    })
 }
 
 #[cfg(test)]
@@ -286,7 +348,13 @@ mod tests {
         let prior_error = faces[1].depth_error;
         assert!(!faces[1].immediately_above(&make(65., 137., 43.)));
         assert!(!faces[1].immediately_above(&make(50., 137., 24.)));
-        stacks(&mut faces, &mask);
+        let mut learned = faces.clone();
+        learned[0].project_at(50.);
+        learned[1].project_at(33.);
+        constrain(&mut faces, Some(&mut learned), &[], Some(&mask));
+        assert_eq!(learned[0].stack, Some(1));
+        assert_eq!(learned[0].centre[2], 33.);
+        assert_eq!(learned[1].plate.as_ref().unwrap().centre[2], 33.);
         assert_eq!(faces[0].stack, Some(1));
         assert_eq!(faces[1].stack, Some(1));
         assert!(faces[2].stack.is_none());

@@ -1,5 +1,6 @@
 use super::*;
 use crate::labels::Labels;
+use crate::scene::surfaces;
 use crate::train::{Learner, MARGIN, optimise, optimise_with};
 use crate::video;
 use anyhow::{Context, ensure};
@@ -473,10 +474,15 @@ pub fn evaluate(model: &Path, drive: &Path, train: bool, include_video: bool) ->
     let net = load(model, &device)?;
     let dino = pretrained(Path::new("data"), &device)?;
     let mut scores = Scores::default();
+    let mut ground = Scores::default();
+    let mut fidelity = Scores::default();
     println!("{}", if train { "Training fit" } else { "Held out" });
     for example in examples(&[drive.to_owned()], train, include_video)? {
         let labels = net.segment(&example.image, &dino, &device)?;
         let hits = scores.add(&example.labels, &labels);
+        let projected = surfaces::reproject(&labels);
+        ground.add(&surfaces::materials(&example.labels), &projected);
+        fidelity.add(&surfaces::materials(&labels), &projected);
         println!("{} accuracy {:.2}%", example.ms, 100. * hits as f64 / labels.len() as f64);
     }
     let mut ious = vec![];
@@ -492,6 +498,11 @@ pub fn evaluate(model: &Path, drive: &Path, train: bool, include_video: bool) ->
         100. * ious.iter().sum::<f64>() / ious.len() as f64,
         ious.len()
     );
+    println!("Reprojected ground IoU against manual labels and predicted mask");
+    for (i, name) in surfaces::NAMES.iter().enumerate() {
+        let percent = |s: &Scores| s.iou(i + 1).map_or_else(|| "–".into(), |v| format!("{:.2}%", 100. * v));
+        println!("{name:14} {:>7} {:>7}", percent(&ground), percent(&fidelity));
+    }
     Ok(())
 }
 

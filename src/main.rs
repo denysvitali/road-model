@@ -7,6 +7,7 @@ mod detect;
 mod evaluate;
 mod follow;
 mod geojson;
+mod geometry;
 mod ground;
 mod judge;
 mod kinds;
@@ -52,6 +53,25 @@ use crate::train::Drive;
 /// Finds street signs and road markings in drive videos and puts them on the map.
 #[derive(Parser)]
 enum Command {
+    /// Learn single-frame sign depth from motion across reviewed tracks.
+    TrainDepth {
+        output: PathBuf,
+        #[arg(required = true)]
+        drives: Vec<PathBuf>,
+        #[arg(long, default_value = "data/judge.model")]
+        judge: PathBuf,
+    },
+    /// Check single-frame range by matching the same sign across reserved stretches.
+    EvaluateDepth {
+        model: PathBuf,
+        #[arg(required = true)]
+        drives: Vec<PathBuf>,
+        #[arg(long, default_value = "data")]
+        models: PathBuf,
+        /// Include wall visibility and stacked signs from predicted segmentation.
+        #[arg(long)]
+        mask: bool,
+    },
     /// Predict a colour-coded semantic mask for a 1280 x 960 JPEG.
     Segment {
         frame: PathBuf,
@@ -111,6 +131,9 @@ enum Command {
         /// Estimate structures and vehicle footprints from semantic segmentation.
         #[arg(long)]
         mask: bool,
+        /// Experimental sign depth model. Omit for the usual size priors.
+        #[arg(long)]
+        depth: Option<PathBuf>,
     },
     /// Write the driven track as GeoJSON.
     Track { video: PathBuf, output: PathBuf },
@@ -255,6 +278,10 @@ enum Command {
 
 fn main() -> Result<()> {
     match Command::parse() {
+        Command::TrainDepth { output, drives, judge } => scene::depth::train(&drives, &judge, &output)?,
+        Command::EvaluateDepth { model, drives, models, mask } => {
+            scene::depth::evaluate(&drives, &models, &model, mask)?
+        }
         Command::Segment { frame, output, model } => segment::predict(&model, &frame, &output)?,
         Command::TrainEncoder { output, drive, minutes, from, learning_rate, include_video } => {
             let time = Duration::try_from_secs_f64(minutes * 60.0)?;
@@ -267,7 +294,7 @@ fn main() -> Result<()> {
         Command::EvaluateSegment { drive, model, train, include_video } => {
             segment::evaluate(&model, &drive, train, include_video)?;
         }
-        Command::Scene { frame, output, models, mask } => {
+        Command::Scene { frame, output, models, mask, depth } => {
             let image = image::open(frame)?.into_rgb8();
             let device = Device::flex();
             let finder = train::load(&models.join("finder.model"), &device)?;
@@ -275,7 +302,9 @@ fn main() -> Result<()> {
             let paint = Reader::load(&models.join("paint.model"), &device)?;
             let labels =
                 mask.then(|| segment::predict_labels(&models.join("segment.model"), &models, &image)).transpose()?;
-            let scene = scene::extract(&image, &finder, &judge, &paint, labels.as_deref())?;
+            let depth = depth.map(|path| scene::depth::Depth::load(&path, &device)).transpose()?;
+            let mut scene = scene::extract(&image, &finder, &judge, &paint, depth.as_ref(), labels.as_deref())?;
+            scene.select_depth();
             std::fs::write(output, serde_json::to_vec(&scene)?)?;
         }
         Command::Track { video, output } => {

@@ -115,11 +115,26 @@ mise exec -- cargo run --release -- scene data/drive2/pictures/155437.jpg data/s
 
 - [Roadside reconstruction](../src/roadside/mask.rs) takes four-connected regions for poles, bollards and vehicles. It measures width across the middle, projects the bottom onto the road and rejects clipped or implausibly sized regions. Red bands with supporting bollard pixels help separate touching posts.
 - It samples the visible lower edge of each wall, curb and guardrail every four columns. Gaps and depth jumps split the trace. Short sections share endpoints to follow bends. The viewer counts sections, so a single curved wall can contribute several.
+- [Ground surfaces](../src/scene/surfaces.rs) turn the visible road, sidewalk, verge and parking areas into polygons. Road includes paint and manhole covers. Each 4 × 4 px cell takes the most common material from row 520 down. An upright can leave a long gap when projected onto the road. Fill only across pole or bollard cells with the same material on either side, up to 56 px and 0.75 m wide. Large occlusions stay open.
+- The contours follow exposed cell edges. Diagonal patches stay separate. We discard loops shorter than ten edges and simplify the rest with a 3 px tolerance. Each vertex in `surfaces` stores `[right, ahead, depth_error]` in metres, rounded to the nearest centimetre. Close each ring, then fill all rings of one material with the even-odd rule to preserve holes.
 - [Scene extraction](../src/scene.rs) also runs the existing sign and paint models. A high-confidence sign can carry an extra blank `plate` when a separate wide region is visible directly underneath. It shares the parent sign’s depth and uncertainty. Its text is unknown.
-- Closely aligned, high-confidence signs with compatible depth estimates and mask support share a post. Their JSON `stack` field gives the index of the uppermost sign in the unfiltered `signs` array. The group uses the nearest member’s depth to keep all faces in front of any occluding wall. Each face keeps its projected size and the depth adjustment contributes to its uncertainty.
+- Closely aligned, high-confidence signs with compatible depth estimates and mask support share a post. Their JSON `stack` field gives the index of the uppermost sign in the unfiltered `signs` array. The group uses the nearest member’s depth to keep all faces in front of any occluding wall. Each face keeps its projected size and the depth adjustment contributes to its uncertainty. [Learned sign depth](depth.md) keeps the same groups.
 - The roundabout reconstruction includes two vehicles, eight bollards, two poles, nine wall sections and five curb sections. The parked cars at the right edge are missing. The renderer assumes a vehicle length of 2.2 times visible width and aligns each vehicle with the camera.
 
 These are single-view estimates on flat ground. A 12 px change in a contact point can move a distant object several metres. In one check on a training stretch, two estimates for the same signpost were 4.2 m apart after correcting for camera motion with `track::Pose`. This is one consistency check. It does not measure absolute position accuracy. The JSON includes `depth_error` to make this sensitivity visible.
+
+### Do the surfaces line up with the photo?
+
+`evaluate-segment` projects the exported ground polygons back into the original camera view and rasterizes them without antialiasing. Each cell below gives **IoU against hand-drawn labels** followed by IoU against the model's own mask, over rows 520–959. The first measures agreement with visible ground. The second isolates how much detail survives conversion to polygons. Both use the same four material groups. Neither checks the geometry from a new camera position.
+
+| Held-out set | Road | Sidewalk | Verge | Parking |
+| --- | ---: | ---: | ---: | ---: |
+| Drive 2 · 3 public frames | **89.76%** / 99.08% | **15.39%** / 83.72% | **47.52%** / 93.52% | **0.00%** / 84.60% |
+| Drive 1 · 3 frames | **93.07%** / 99.38% | **16.40%** / 87.35% | **28.30%** / 84.83% | **0.01%** / 76.00% |
+| Drive 3 · 4 city frames | **90.93%** / 99.02% | **41.96%** / 92.25% | **0.00%** / 68.85% | **0.41%** / 69.47% |
+| Drive 7 · 5 wet-road frames | **92.98%** / 99.09% | **44.98%** / 92.84% | **52.93%** / 94.52% | — |
+
+Road polygons follow the labelled road most closely. Sidewalks and verges vary by drive. Parking is unreliable even where the polygons reproduce the predicted mask well. Drive 7 had no labelled or predicted parking in the evaluated area.
 
 ## Pretrained weights
 

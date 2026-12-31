@@ -89,7 +89,14 @@ function signFace(kind, redraw) {
   if (image.naturalWidth) return image;
 }
 
-export function render(ctx, camera, markings, structures, signs, offset, lift, redraw) {
+export const materials = {
+  road: "#536170",
+  sidewalk: "#b5ab97",
+  parking: "#637ead",
+  verge: "#6c9c5b",
+};
+
+export function render(ctx, camera, surfaces, markings, structures, signs, offset, lift, redraw) {
   const project = projector(camera, offset, lift);
   const horizon = project([0, 0, 1e6])[1];
   const gradient = ctx.createLinearGradient(0, 0, 0, Math.max(1, horizon));
@@ -99,7 +106,21 @@ export function render(ctx, camera, markings, structures, signs, offset, lift, r
   ctx.fillRect(0, 0, 1280, 960);
   ctx.fillStyle = "#303a44";
   ctx.fillRect(0, horizon, 1280, 960 - horizon);
-  // A neutral ground plane with a metric grid, without inventing road edges.
+  // Every vertex is in the same ground frame as the roadside objects.
+  // Unobserved ground, including holes behind occluders, keeps the grid.
+  for (const [material, rings] of Object.entries(surfaces)) {
+    const path = new Path2D();
+    for (const ring of rings) {
+      for (const [i, [x, z]] of ring.entries()) {
+        const point = project([x, 0, z]);
+        if (i === 0) path.moveTo(...point);
+        else path.lineTo(...point);
+      }
+      path.closePath();
+    }
+    ctx.fillStyle = materials[material];
+    ctx.fill(path, "evenodd");
+  }
   ctx.beginPath();
   const line = (a, b) => {
     ctx.moveTo(...project(a));
@@ -108,7 +129,7 @@ export function render(ctx, camera, markings, structures, signs, offset, lift, r
   for (let x = -56; x <= 56; x += 2) line([x, 0, 1], [x, 0, 140]);
   for (let z = 2; z <= 140; z += 2) line([-56, 0, z], [56, 0, z]);
   ctx.lineWidth = 1;
-  ctx.strokeStyle = "#a3bfce38";
+  ctx.strokeStyle = "#c8e1f231";
   ctx.stroke();
   const haze = ctx.createLinearGradient(0, horizon, 0, horizon + 140);
   haze.addColorStop(0, "#dfeaf0");
