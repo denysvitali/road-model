@@ -9,14 +9,14 @@
 !/data/finder.model
 !/data/judge.model
 !/data/paint.model
-# The labels of all drives but the first are public. They hold pixels and times, no places.
-!/data/drive[2-5]/
-/data/drive[2-5]/*
-!/data/drive[2-5]/labels.json
-!/data/drive[2-5]/reviewed.json
-!/data/drive[2-5]/boxes.json
-!/data/drive[2-5]/paint.json
-!/data/drive[2-5]/paint-reviewed.json
+# The labels of all drives are public. They hold pixels and times, no places.
+!/data/drive[1-5]/
+/data/drive[1-5]/*
+!/data/drive[1-5]/labels.json
+!/data/drive[1-5]/reviewed.json
+!/data/drive[1-5]/boxes.json
+!/data/drive[1-5]/paint.json
+!/data/drive[1-5]/paint-reviewed.json
 # So are some pictures of the second, checked by eye, without faces or plates.
 !/data/drive2/pictures/
 !/data/drive2/signs/

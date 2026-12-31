@@ -1,6 +1,6 @@
 # road-model
 
-- **Private footage.** This repo is public. Never commit videos, frames, their GPS tracks or the link to them, nor located signs. Keep them in `/data` (ignored). The labels of `data/drive2` to `drive5` are public, those of the first drive are not: pixels and times only, no place names or numbers in ids. So are the few blurred `pictures` of the second and the `signs` cropped from it. Places may be recognisable in those, faces and plates never: look at each enlarged first, and add more only when the user agrees. Tests use synthetic data.
+- **Private footage.** This repo is public. Never commit videos, frames, their GPS tracks or the link to them, nor located signs. Keep them in `/data` (ignored). The labels of `data/drive1` to `drive5` are public: pixels and times only, no place names or numbers in ids. So are the few blurred `pictures` of the second and the `signs` cropped from it. Places may be recognisable in those, faces and plates never: look at each enlarged first, and add more only when the user agrees. Tests use synthetic data.
 - Rust only, training included ([Burn](https://github.com/tracel-ai/burn), `flex` backend). No Python in the repo.
 - `data/{finder,judge,paint}.model` are public. Train into another file, and replace one only when it scores better: each version stays in the history. New kinds of signs need a new judge in the same commit.
 - Status and next steps are in `TODO.md`. Keep it short and current.

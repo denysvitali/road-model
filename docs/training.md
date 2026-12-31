@@ -13,7 +13,7 @@ Everything about a drive is in one folder, for example `data/drive1`:
 | `reviewed.json` | Which of these are signs, in the format of the labels without `stretches`. The class is the kind of sign or just `sign`, `none` for a look-alike or the back of a sign, or `unsure` |
 | `paint.json`, `paint-reviewed.json` | The same for [road markings](markings.md): test views, and reviewed ones to learn from |
 
-The labels of drives 2 to 5 are in the repo. They need the videos, which are not. What can be shown of the second:
+The labels of all five drives are in the repo. They need the videos, which are not. What can be shown of the second:
 
 - [`signs`](../data/drive2/signs): 1326 views of signs, cut out and sorted into 49 kinds. The name is the time in the video in ms, and there are often several views of one sign.
 - [`pictures`](../data/drive2/pictures): six whole pictures, with plates pixelated.
