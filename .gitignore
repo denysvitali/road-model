@@ -5,6 +5,10 @@
 *.geojson
 *.gpkg
 .env
+# The models in use. Try new ones under another name.
+!/data/finder.model
+!/data/judge.model
+!/data/paint.model
 # The labels of all drives but the first are public. They hold pixels and times, no places.
 !/data/drive[2-5]/
 /data/drive[2-5]/*
