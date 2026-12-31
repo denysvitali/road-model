@@ -21,7 +21,30 @@ The network learns from [made-up markings](../src/roadwork.rs) on real roads, ha
 
 `paint.json` has hand-labelled views from the test stretches. Both files are in metres to the right and ahead of the camera, see [paint_labels.rs](../src/paint_labels.rs). `evaluate-paint` compares, and `--draw` helps to find views worth a review.
 
+For short runs from a trained model, `train-paint --learning-rate` sets the peak rate before the schedule reduces it. The default is 0.002. Save to a new file and compare both models on the same labels. Across drives, sum the counts for each fraction before dividing. A missing or repeated test time makes the evaluation fail.
+
+When a new drive repeats an earlier test route, keep that part out of training too. The 15 s margin in the trainer applies only to stretches listed for that drive.
+
 ## Results
+
+### Current paint model
+
+We fine-tuned the previous model on drives 1, 3, 5, 6 and 7, using it as teacher on unreviewed views. Drives 6 and 7 added 31 reviewed views. The run took 99 steps in three minutes after preparation, with `--learning-rate 0.00015`. The two new drives and their labels stay private.
+
+We kept two stretches of drive 6 for testing, and excluded the part of drive 7 that revisits an earlier test route. The ten new views test lines only. We pooled the counts of painted and labelled places, then took the harmonic mean of precision and recall (F1).
+
+| Test views | Recall | Precision | F1 |
+| --- | --- | --- | --- |
+| Any paint, original 41 | 89.82 → 90.91 % | 87.73 → 87.22 % | 88.76 → 89.03 % |
+| Any paint, new 10 | 79.95 → 84.94 % | 86.68 → 86.21 % | 83.18 → 85.57 % |
+| Any paint, all 51 | 88.12 → 89.88 % | 87.56 → 87.06 % | 87.84 → 88.45 % |
+| Lines, all 51 | 87.18 → 89.27 % | 88.04 → 87.07 % | 87.61 → 88.15 % |
+
+Recall for any paint improved on every drive tested. Precision fell most at night, from 93.2 to 91.3 %. The lane counts below were measured with the previous network.
+
+Across the two full new drives the mapped length of the car’s lane went from 11.71 to 11.75 km. The portion with both edges reported fell from 10.92 to 10.66 km, almost entirely on drive 6. These lengths include training stretches and do not measure lane-count accuracy.
+
+### Earlier paint models
 
 On the first two drives 19 views with 98 markings, sides of the road included. Paint counts as found within 15 cm. "Any" is paint of whatever class. Before and after 60 min of training with 102 reviewed views of three new drives:
 

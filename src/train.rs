@@ -24,7 +24,7 @@ use crate::paint_labels::{Labelled, PaintLabels};
 use crate::synth::{BACKGROUND, Background, Backgrounds, Painter};
 use crate::{art, camera, video};
 
-const LEARNING_RATE: f64 = 2e-3;
+pub const LEARNING_RATE: f64 = 2e-3;
 /// Frames this close to a test stretch show the same signs, seconds.
 const MARGIN: f64 = 15.0;
 /// Score from which something nobody reviewed might be a sign.
@@ -259,7 +259,7 @@ pub fn train(
     println!("{backgrounds}");
     let mut painter = Painter::new(art::load(signs)?, backgrounds, 2)?;
     let next = move |size| Batch::new(&(0..size).map(|_| painter.scene()).collect::<Vec<_>>());
-    optimise(model, next, output, time)
+    optimise(model, next, output, time, LEARNING_RATE)
 }
 
 /// Makes a model better at the batches that `next` gives it, for some time.
@@ -268,6 +268,7 @@ pub fn optimise<M: Learner>(
     mut next: impl FnMut(usize) -> M::Batch + Send + 'static,
     output: &Path,
     time: Duration,
+    learning_rate: f64,
 ) -> Result<()> {
     let device = Device::flex().autodiff();
     println!("{} parameters", model.num_params());
@@ -292,7 +293,7 @@ pub fn optimise<M: Learner>(
     while begin.elapsed() < time {
         let done = begin.elapsed().as_secs_f64() / time.as_secs_f64();
         // Up over the first steps, then down to nothing.
-        let rate = LEARNING_RATE * (f64::from(steps + 1) / 100.0).min(1.0) * (1.0 - done).max(0.02);
+        let rate = learning_rate * (f64::from(steps + 1) / 100.0).min(1.0) * (1.0 - done).max(0.02);
         // Convolutions run on one thread each, so every thread takes a share of the pictures.
         let work = batches.iter().take(threads).collect::<Vec<_>>();
         let parts: Vec<_> = std::thread::scope(|scope| {

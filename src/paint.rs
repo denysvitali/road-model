@@ -188,12 +188,12 @@ impl Learner for Reader {
     }
 }
 
-pub fn train(mut crew: Crew, start: Option<&Path>, output: &Path, time: Duration) -> Result<()> {
+pub fn train(mut crew: Crew, start: Option<&Path>, output: &Path, time: Duration, learning_rate: f64) -> Result<()> {
     let device = Device::flex().autodiff();
     let model = match start {
         Some(path) => Reader::load(path, &device)?,
         None => Reader::new(&device),
     };
     let next = move |size| Batch::new(&(0..size).map(|_| crew.scene()).collect::<Vec<_>>());
-    optimise(model, next, output, time)
+    optimise(model, next, output, time, learning_rate)
 }

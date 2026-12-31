@@ -393,7 +393,7 @@ pub fn train(drives: &[Drive], signs: &Path, start: Option<&Path>, output: &Path
         Some(path) => Judge::load(path, &device)?,
         None => Judge::new(&device),
     };
-    optimise(model, next, output, time)
+    optimise(model, next, output, time, crate::train::LEARNING_RATE)
 }
 
 #[cfg(test)]

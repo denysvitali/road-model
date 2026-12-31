@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use burn::tensor::Device;
 
 use crate::ground::{COLUMNS, ROWS, View, place};
@@ -32,6 +32,9 @@ struct Count {
 pub fn evaluate(video: &Path, labels: &PaintLabels, reader: &Reader, folder: Option<&Path>) -> Result<()> {
     let device = Device::flex();
     let frames: HashMap<u64, &Labelled> = labels.frames.iter().map(|f| (f.ms, f)).collect();
+    ensure!(!frames.is_empty(), "no labelled views");
+    ensure!(frames.len() == labels.frames.len(), "duplicate labelled time");
+    let mut remaining = frames.clone();
     // The place of `Nothing` counts paint of any kind.
     let mut counts = [Count::default(); Paint::ALL.len()];
     video::read_frames(
@@ -41,22 +44,27 @@ pub fn evaluate(video: &Path, labels: &PaintLabels, reader: &Reader, folder: Opt
             let ms = video::millis(time);
             let view = View::new(&image);
             let paint = reader.read(&view, &device);
-            compare(frames[&ms], &view, &paint, &mut counts);
+            if let Some(frame) = remaining.remove(&ms) {
+                compare(frame, &view, &paint, &mut counts);
+            }
             if let Some(folder) = folder {
                 draw(&view, &paint).save(folder.join(format!("{ms:08}.jpg")))?;
             }
             Ok(())
         },
     )?;
+    ensure!(remaining.is_empty(), "{} labelled views missing from video", remaining.len());
     for (kind, count) in Paint::ALL.iter().zip(counts).filter(|(_, c)| c.labelled + c.painted > 0) {
         let percent = |part: usize, whole: usize| 100.0 * part as f64 / whole.max(1) as f64;
         println!(
-            "{:8} found {:3.0} % of {:5} places   right {:3.0} % of {:5} painted",
+            "{:8} found {:5} / {:5} ({:5.1} %)   right {:5} / {:5} ({:5.1} %)",
             if *kind == Paint::Nothing { "any".into() } else { format!("{kind:?}").to_lowercase() },
-            percent(count.found, count.labelled),
+            count.found,
             count.labelled,
-            percent(count.right, count.painted),
-            count.painted
+            percent(count.found, count.labelled),
+            count.right,
+            count.painted,
+            percent(count.right, count.painted)
         );
     }
     Ok(())

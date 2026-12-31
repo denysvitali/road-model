@@ -108,6 +108,9 @@ enum Command {
         drives: Vec<PathBuf>,
         #[arg(long, default_value_t = 45.0)]
         minutes: f64,
+        /// Peak learning rate. Use a smaller value for short fine-tuning runs.
+        #[arg(long, default_value_t = train::LEARNING_RATE)]
+        learning_rate: f64,
         /// Go on from this model.
         #[arg(long)]
         from: Option<PathBuf>,
@@ -261,7 +264,8 @@ fn main() -> Result<()> {
             let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
             judge::train(&drives, &signs, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
         }
-        Command::TrainPaint { output, drives, minutes, from, teacher, preview } => {
+        Command::TrainPaint { output, drives, minutes, learning_rate, from, teacher, preview } => {
+            ensure!(learning_rate.is_finite() && learning_rate > 0.0, "expected a positive learning rate");
             let drives = drives.iter().map(|folder| Drive::read(folder)).collect::<Result<Vec<_>>>()?;
             let teacher = teacher.map(|path| Reader::load(&path, &Device::flex())).transpose()?;
             if let Some(folder) = preview {
@@ -273,7 +277,7 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             let crew = Crew::new(train::roads(&drives, 1.0)?, teacher.as_ref(), 2)?;
-            paint::train(crew, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0))?;
+            paint::train(crew, from.as_deref(), &output, Duration::from_secs_f64(minutes * 60.0), learning_rate)?;
         }
         Command::Detect { video, model, output, judge, score, labels, boxes } => {
             let stretches = labels.map(|l| Labels::read(&l)).transpose()?.map(|l| l.stretches);
