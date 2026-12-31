@@ -40,7 +40,7 @@ We kept two stretches of drive 6 for testing, and excluded the part of drive 7 t
 | Any paint, all 51 | 88.12 → 89.88 % | 87.56 → 87.06 % | 87.84 → 88.45 % |
 | Lines, all 51 | 87.18 → 89.27 % | 88.04 → 87.07 % | 87.61 → 88.15 % |
 
-Recall for any paint improved on every drive tested. Precision fell most at night, from 93.2 to 91.3 %. The lane counts below were measured with the previous network.
+Recall for any paint improved on every drive tested. Precision fell most at night, from 93.2 to 91.3 %. [Lane counts](#lanes) did not improve.
 
 Across the two full new drives the mapped length of the car’s lane went from 11.71 to 11.75 km. The portion with both edges reported fell from 10.92 to 10.66 km, almost entirely on drive 6. These lengths include training stretches and do not measure lane-count accuracy.
 
@@ -86,18 +86,26 @@ The number of lanes beside the car, against `lanes` in OpenStreetMap, at every f
 mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson
 ```
 
-The numbers below are from an earlier script and have not been measured again with this command. Before and after the rules on lanes without a second line, shoulders, and faint lines beside clear ones, with the same network:
+The previous and the current paint network, with the same rules. Kinds of road with fewer than 100 frames in a drive are left out, except one:
 
 | | Frames | Right | Off by one at most |
 | --- | --- | --- | --- |
-| Second drive, motorway with 3 | 3830 | 72 → 85 % | 97 → 99 % |
-| Second drive, main road with 2 | 323 | 55 → 64 % | 86 → 93 % |
-| Long drive, motorway with 2 | 2382 | 64 → 84 % | 98 → 99 % |
-| Long drive, motorway with 3 | 560 | 27 → 39 % | 73 → 97 % |
-| Long drive, main road with 2 | 283 | 74 → 81 % | 95 → 98 % |
-| Night, main road with 2 | 158 | 34 → 78 % | 94 → 97 % |
-| Night, small road with 2 | 44 | 0 → 48 % | 50 → 100 % |
-| First drive, motorway with 3, into a low sun | 1111 | 14 → 25 % | 36 → 71 % |
+| Second drive, motorway with 3 | 3826 | 85 → 82 % | 99 → 97 % |
+| Second drive, main road with 2 | 332 | 60 → 60 % | 90 → 85 % |
+| Long drive, motorway with 2 | 2383 | 83 → 82 % | 99 → 99 % |
+| Long drive, motorway with 3 | 565 | 40 → 37 % | 95 → 96 % |
+| Long drive, main road with 2 | 310 | 81 → 83 % | 97 → 97 % |
+| Night, main road with 2 | 157 | 74 → 72 % | 97 → 97 % |
+| Drive 7, main road with 2 | 154 | 67 → 70 % | 99 → 98 % |
+| City, main road with 2 | 44 | 27 → 27 % | 36 → 32 % |
+| First drive, into a low sun, motorway with 2 | 332 | 30 → 36 % | 69 → 70 % |
+| First drive, into a low sun, motorway with 3 | 1120 | 26 → 29 % | 71 → 75 % |
+| First drive, into a low sun, motorway with 4 | 406 | 4 → 3 % | 22 → 20 % |
+| First drive, into a low sun, motorway with 5 | 145 | 7 → 8 % | 11 → 12 % |
+| First drive, ramp with 2 | 113 | 51 → 47 % | 96 → 93 % |
+| All seven drives, all roads | 10908 | 64.2 → 63.4 % | |
+
+So the current network finds more paint, but doesn't count lanes better. Compare lanes as well before replacing it. An earlier script, on slightly different frames, gave the previous network 78 % at night on main roads.
 
 These are whole drives, and the rules were chosen on them, so expect less elsewhere. A right number may also hide two mistakes that cancel out.
 

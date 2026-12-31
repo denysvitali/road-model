@@ -5,7 +5,7 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 ## Works
 
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
-- **Paint and lanes:** paint F1 rose from 87.84 to 88.45 % on 51 test views. With the previous network the lane count was right 84 % of the time on most motorways and 78 % on main roads at night. [Details](docs/markings.md)
+- **Paint and lanes:** paint F1 rose from 87.84 to 88.45 % on 51 test views. The lane count is right 82 % of the time on most motorways and 72 % on main roads at night. That is no better than with the previous network. [Details](docs/markings.md)
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
 - The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
 - [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.
@@ -16,13 +16,12 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
 - [ ] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards, so [the new model isn't in use](docs/segmentation.md#new-labels-for-drives-6-and-7). Find out why on the development views, not the test ones.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
-- [ ] Low sun: right number of lanes 25 % of the time. Review more views against the sun of drive 1, outside its test stretches, and train the paint network on them
+- [ ] Low sun: right number of lanes 29 % of the time on motorways with 3. Review more views against the sun of drive 1, outside its test stretches, and train the paint network on them
 - [ ] A new drive only for testing. The rules for lanes were chosen on the first five drives, so their scores flatter
-- [ ] Run `evaluate-lanes` on all drives with the current paint network, and replace the [lane table](docs/markings.md#lanes), which is from an older network and script
-- [ ] City streets, and motorways where a third lane begins or ends (39 %)
+- [ ] City streets, and motorways where a third lane begins or ends (37 %). In the city two of three frames show no lane at all
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
 - [ ] Teeth of speed bumps pass for zebra crossings, and double bars that slow drivers down for stop lines
-- [ ] Check the suggestions of `compare --signs` for drives 1, 2 and 4 [in the photos](docs/osm.md)
+- [ ] `compare --signs`: leave out signs with a distance plate below, and [finds that are no signs](docs/osm.md)
 - [ ] Import into fsdviz
 
 ## How to continue
@@ -37,6 +36,6 @@ As of 31 December 2026, with seven drives for paint and five for signs.
    mise exec -- cargo run --release -- train-paint data/paint-new.model data/drive{1,2,3,4,5} --minutes 60 --from data/paint.model
    ```
 
-6. Compare both with `evaluate-paint` (`evaluate` and `score` for signs), and look at lanes over whole drives. Only if the new one is better, replace the old one, update the tables and push.
+6. Compare both with `evaluate-paint` and `evaluate-lanes` (`evaluate` and `score` for signs). Only if the new one is better, replace the old one, update the tables and push.
 
 Before blaming a network for a missing lane, look at the picture: at night the "missing" edge lines were mostly kerbs without paint.
