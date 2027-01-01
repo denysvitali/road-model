@@ -164,6 +164,63 @@ mod tests {
         assert!(estimates.iter().all(|e| e.lanes == 4));
     }
 
+    fn stripe(east: f64, from: f64, dashes: Option<(f64, f64)>) -> Value {
+        // Two frames on a road driven at 25 m/s.
+        let mut line = lane("marking", east, [from, from + 50.0], (from + 25.0) / 25.0);
+        let p = &mut line["properties"];
+        p["class"] = json!("lane");
+        if let Some((dash, gap)) = dashes {
+            p["pattern"] = json!("dashed");
+            p["dash_m"] = json!(dash);
+            p["gap_m"] = json!(gap);
+        } else {
+            p["pattern"] = json!("solid");
+        }
+        line
+    }
+
+    #[test]
+    fn brief_parallel_dashes_can_survive_a_long_gap_in_the_paint() {
+        let mut poses = drive((0..50).map(|i| (25.0 * f64::from(i), 0.0)));
+        let found = json!({"features":[
+            lane("lane", 0.0, [-5.0, 1245.0], 24.8),
+            stripe(1.875, 95.0, Some((4.5, 7.5))),
+            stripe(5.625, 95.0, Some((3.0, 21.0))),
+        ]});
+        let counts = |poses: &[Pose]| crate::lane_count::estimate(&found, poses).unwrap();
+        assert!(counts(&poses).iter().all(|e| e.lanes == 1));
+        for pose in &mut poses {
+            pose.telemetry.speed_mps = 25.0;
+        }
+        let estimates = counts(&poses);
+        assert!(estimates.iter().all(|e| e.raw == 1));
+        assert_eq!(estimates[16].lanes, 3);
+        assert_eq!(estimates[45].lanes, 1);
+        for pose in &mut poses[10..] {
+            pose.time += 5.0;
+        }
+        assert_eq!(counts(&poses)[16].lanes, 1);
+    }
+
+    #[test]
+    fn do_not_join_dashes_across_a_lane_change_or_widen_a_ramp() {
+        let mut poses = drive((0..16).map(|i| (25.0 * f64::from(i), 0.0)));
+        for pose in &mut poses {
+            pose.telemetry.speed_mps = 25.0;
+        }
+        let count = |lines: Vec<Value>| {
+            let mut features = vec![lane("lane", 0.0, [-5.0, 395.0], 7.8)];
+            features.extend(lines);
+            crate::lane_count::estimate(&json!({ "features": features }), &poses).unwrap()[8].lanes
+        };
+        let dash = Some((4.5, 7.5));
+        assert_eq!(count(vec![stripe(-1.875, 45.0, dash), stripe(1.875, 245.0, dash)]), 2);
+        assert_eq!(count(vec![stripe(1.875, 45.0, dash), stripe(0.1, 45.0, dash)]), 1);
+        assert_eq!(count(vec![stripe(1.875, 45.0, Some((1.0, 0.75)))]), 1);
+        assert_eq!(count(vec![stripe(1.875, 45.0, Some((7.5, 7.5)))]), 1);
+        assert_eq!(count(vec![stripe(1.875, 45.0, dash), stripe(-1.875, 245.0, None), stripe(1.875, 245.0, None)]), 1);
+    }
+
     #[test]
     fn never_borrow_lanes_across_a_break_in_the_drive() {
         let mut poses = drive((0..10).map(|i| (10.0 * f64::from(i), 0.0)));

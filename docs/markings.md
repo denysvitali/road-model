@@ -45,6 +45,12 @@ Against a low sun dashes are just 3 to 10 % brighter than the road. Until now wh
 
 So the gain is in [lanes](#lanes), not in F1. Precision on the long drive fell from 83.0 to 75.2 %. The third row was a first try that took cracks for paint. The current model was made after seeing its scores, so they may flatter a little. Drives 6 and 7 were not trained on in this run.
 
+#### Contrast at inference
+
+The view from above averages eight samples per pixel. Training varies exposure, gamma, shadows and glare. At inference the network sees RGB with fixed normalization. The local brightness checks for faint paint above are used to prepare training examples.
+
+On a low-sun development stretch of drive 1 (1,140–1,415 s), the same weights and the previous [lane estimator](#counts-from-nearby-frames) got 156 of 365 counts exactly right. Adjusting contrast across each washed-out view gave 147, boosting contrast against the nearby road gave 132 and brightening narrow strips gave 121. Seams and barriers stood out too. We kept the original input and weights.
+
 ### Previous paint model
 
 We fine-tuned the one before it on drives 1, 3, 5, 6 and 7, using it as teacher on unreviewed views. Drives 6 and 7 added 31 reviewed views. The run took 99 steps in three minutes after preparation, with `--learning-rate 0.00015`. The labels of the two new drives were never published and are lost.
@@ -160,21 +166,32 @@ mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings
 
 At 22 m/s or faster, first check the width between lines at least 40 m long on opposite sides of the car. Round the width to the nearest number of 3.75 m lanes. Require at least two lanes averaging 3.4–4.05 m each. Take the narrowest such span between solid lines as the road. Without a solid pair, a span only sets a lower bound since lanes can continue beyond the dashes.
 
+**Lanes beyond dashes.** At the same speed, a divider beside the car implies at least two lanes. Two parallel dividers 3.75 m apart imply at least three, even on the same side of the car. At 7.5 m apart they imply four. Only pair dividers in the same frame. Combining opposite sides from different frames can count a lane twice when the car changes lanes.
+
+- Look for lines at least 40 m long with 1.5–6 m dashes, gaps of 5–60 m and a dash plus gap of at least 10 m. Glare can hide several dashes in a row.
+- Skip frames with a line within 0.8 m of the car's centre for this check. Use a lone divider up to 2.7 m away and pairs up to 6.5 m either side. A solid line on the same side must leave at least 2 m beyond the divider.
+- Before taking the median, raise the count only if at least two frames within 32 frames, 600 m and 20 s support that many lanes. A narrower pair of solid edges anywhere in that window vetoes the increase, including a single lane between solids.
+
 The [estimate](../src/lane_count.rs) takes the median of visible counts up to 12 frames and 200 m either side. It needs at least three votes. At 22 m/s or faster, if fewer than two thirds agree and the median is below four, look up to 32 frames and 600 m either side. Use the wider vote only with two thirds agreement. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
 
 | Frames | Right, raw → smoothed | Off by one at most |
 | --- | --- | --- |
-| Drives 1–7, all 10,908 | 68.4 → 79.1 % | 90.3 → 93.1 % |
-| Drive 1, motorway with 3 | 55 → 69 % | 87 → 93 % |
+| Drives 1–7, all 10,908 | 68.4 → 82.5 % | 90.3 → 96.8 % |
+| Drive 1, motorway with 2 | 44 → 87 % | 80 → 100 % |
+| Drive 1, motorway with 3 | 55 → 86 % | 87 → 100 % |
+| Drive 1, motorway with 4 | 8 → 15 % | 24 → 82 % |
+| Drive 1, motorway with 5 | 7 → 9 % | 13 → 78 % |
 | Drive 2, motorway with 3 | 85 → 95 % | 99 → 100 % |
 | Drive 4, motorway with 2 | 81 → 94 % | 99 → 100 % |
 | Drive 4, motorway with 3 | 46 → 68 % | 96 → 100 % |
 | Drive 5, main road with 2 | 76 → 90 % | 97 → 100 % |
 | Drive 7, main road with 2 | 82 → 94 % | 99 → 100 % |
 
-The width check raised exact matches from 8,305 to 8,624. On drive 6 it lost two of the 27 frames on three-lane motorways (56 to 48 % right). Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right. On drive 1 the four-lane motorway fell from 8 to 7 % right.
+The width check raised exact matches from 8,305 to 8,624. Counting beyond dashes raised them to **8,995**. It corrected 438 frames and lost 67 previously correct ones. Drive 1 gained 345 net and drive 2 gained 26. Counts on drives 3–7 stayed the same. On the five-lane motorway 121 counts changed and none of those became exact.
 
-Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. The table includes all 10,908 remaining frames, with 2,284 errors including 85 missing predictions. Across all positioned frames 307 lack a prediction. The two groups overlap. The last two lines of `evaluate-lanes` report both totals.
+These are development drives. Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right with the raw counts. On drive 6 the width check lost two of the 27 frames on three-lane motorways (56 to 48 % right).
+
+Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. The table includes all 10,908 remaining frames, with 1,913 errors including 82 missing predictions. Across all positioned frames 304 lack a prediction. The two groups overlap. The last two lines of `evaluate-lanes` report both totals.
 
 #### On a new drive
 
@@ -192,6 +209,8 @@ The cycle lane rule did worse here. The idea came from seeing the earlier result
 Before the rule, 34 of 68 frames on streets with cycle lanes showed one lane instead of two and 24 were right. Often only the edges of the cycle lanes are painted. Elsewhere turning lanes and lanes beyond a central reservation are missed.
 
 The first seven drives are mostly motorway. About a fifth of the scored frames on drive 8 are on roads that drives 4 or 5 took as well. Leaving those out gave the same 37 % before the cycle lane rule. Frames in a car park at the end count as wrong, 11 at most.
+
+**Drive 9** had 229 scored frames out of 288 positioned. The raw count was right on 169 (73.8 %) and the estimate on 187 (81.7 %). All 229 estimates were within one. The car stayed below 22 m/s, so the motorway checks made no difference. Two lanes alone would have been right on 204 frames (89.1 %). The estimate still struggles with changes in the number of lanes.
 
 What the rules in [lanes.rs](../src/lanes.rs) take for granted: traffic keeps to the right, the car is in a lane if there is a line beside it, and there is another lane beyond dashes that may be crossed. A long solid white line on the right is the edge of the road. A lane that really is beyond one, for buses say, becomes a `shoulder`.
 

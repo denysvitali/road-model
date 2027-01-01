@@ -13,12 +13,51 @@ const ASIDE: f64 = 15.0;
 const SLACK: f64 = 15.0;
 /// Minimum speed for motorway width and longer smoothing windows, m/s.
 const FAST: f64 = 22.0;
+/// Frames and metres to either side, along the same stretch.
+const LOCAL: (usize, f64) = (12, 200.0);
+const FAR: (usize, f64) = (32, 600.0);
 
 struct Path {
     line: Vec<(f64, f64)>,
     /// Metres the car had driven at the middle of the lane, and half the length of the lane.
     middle: f64,
     half: f64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stripe {
+    Solid,
+    Divider,
+    Other,
+}
+
+impl Stripe {
+    fn from_properties(p: &Value) -> Self {
+        if p["pattern"] == "solid" {
+            return Self::Solid;
+        }
+        // A motorway dash repeats about every 12 to 18 m. In glare one
+        // or more periods can go missing. Reject short edge dashes and
+        // long pieces of a broken solid line.
+        if p["pattern"] == "dashed"
+            && let (Some(dash), Some(gap)) = (p["dash_m"].as_f64(), p["gap_m"].as_f64())
+            && (1.5..=6.0).contains(&dash)
+            && (5.0..=60.0).contains(&gap)
+            && dash + gap >= 10.0
+        {
+            return Self::Divider;
+        }
+        Self::Other
+    }
+}
+
+#[derive(Default)]
+struct Span {
+    lanes: usize,
+    /// A pair of solid edges can rule out a wider road.
+    edges: Option<usize>,
+    /// Minimum count implied by the dashes, if other frames support it.
+    divided: usize,
 }
 
 /// The raw count and an estimate from nearby frames, in pose order.
@@ -48,8 +87,7 @@ pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
             if p["kind"] != "marking" || p["class"] != "lane" || p["length_m"].as_f64()? < 40.0 {
                 return None;
             }
-            let solid = p["pattern"] == "solid";
-            Some((read(f, poses, &driven)?, solid))
+            Some((read(f, poses, &driven)?, Stripe::from_properties(p)))
         })
         .collect();
 
@@ -58,7 +96,7 @@ pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
         .zip(&driven)
         .map(|(pose, driven)| {
             let seen = lanes.iter().filter(|lane| beside(lane, pose, *driven).is_some()).count();
-            Estimate { raw: seen, lanes: span(&lines, pose, *driven, seen) }
+            Estimate { raw: seen, lanes: seen }
         })
         .collect();
     // Stay on one continuous stretch, even if the car returns to the same spot.
@@ -67,7 +105,7 @@ pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
         .chunk_by(|a, b| b.time - a.time < 4.0 && distance((a.latitude, a.longitude), (b.latitude, b.longitude)) < 60.0)
     {
         let end = start + run.len();
-        smooth(&mut frames[start..end], &driven[start..end], run);
+        smooth(&mut frames[start..end], &driven[start..end], run, &lines);
         start = end;
     }
     Ok(frames)
@@ -76,22 +114,27 @@ pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
 /// A median ignores brief misses. On a fast road look farther when the
 /// nearby frames disagree, unless they show a widening. Distant lanes
 /// at the edge of the picture are easily lost.
-fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose]) {
-    let mut votes = Vec::with_capacity(65);
+fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], lines: &[(Path, Stripe)]) {
+    let nearby = |i: usize, (neighbours, reach): (usize, f64)| {
+        let start = i.saturating_sub(neighbours);
+        let end = (i + neighbours + 1).min(poses.len());
+        (start..end)
+            .filter(move |&j| (poses[i].time - poses[j].time).abs() <= 20.0 && (driven[i] - driven[j]).abs() <= reach)
+    };
+    let spans: Vec<_> = frames.iter().enumerate().map(|(i, f)| span(lines, &poses[i], driven[i], f.raw)).collect();
+    for (i, frame) in frames.iter_mut().enumerate() {
+        frame.lanes = spans[i].lanes;
+        if poses[i].telemetry.speed_mps >= FAST {
+            let least = repeated(nearby(i, FAR).map(|j| &spans[j]));
+            frame.lanes = frame.lanes.max(least);
+        }
+    }
+    let mut votes = Vec::with_capacity(2 * FAR.0 + 1);
     let evidence: Vec<_> = frames.iter().map(|f| f.lanes).collect();
     for i in 0..frames.len() {
-        for (neighbours, reach, local) in [(12, 200.0, true), (32, 600.0, false)] {
+        for (window, local) in [(LOCAL, true), (FAR, false)] {
             votes.clear();
-            let start = i.saturating_sub(neighbours);
-            let end = (i + neighbours + 1).min(frames.len());
-            for j in start..end {
-                if (poses[i].time - poses[j].time).abs() <= 20.0
-                    && (driven[i] - driven[j]).abs() <= reach
-                    && evidence[j] != 0
-                {
-                    votes.push(evidence[j]);
-                }
-            }
+            votes.extend(nearby(i, window).map(|j| evidence[j]).filter(|&count| count != 0));
             if votes.len() < 3 {
                 break;
             }
@@ -107,6 +150,21 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose]) {
             }
         }
     }
+}
+
+/// A distant divider may appear only briefly. Take the highest lower
+/// bound supported by two frames, unless a pair of edges contradicts it.
+fn repeated<'a>(spans: impl Iterator<Item = &'a Span>) -> usize {
+    let (mut highest, mut second) = (0, 0);
+    let mut limit = usize::MAX;
+    for span in spans {
+        if let Some(edges) = span.edges {
+            limit = limit.min(edges);
+        }
+        second = second.max(highest.min(span.divided));
+        highest = highest.max(span.divided);
+    }
+    if second <= limit { second } else { 0 }
 }
 
 fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Path> {
@@ -127,39 +185,81 @@ fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Path> {
 
 /// On a fast road, an unseen dash can break up a row of lanes. Use the
 /// distance between lines across the car when it fits whole motorway lanes.
-fn span(lines: &[(Path, bool)], pose: &Pose, driven: f64, seen: usize) -> usize {
+fn span(lines: &[(Path, Stripe)], pose: &Pose, driven: f64, seen: usize) -> Span {
     if pose.telemetry.speed_mps < FAST {
-        return seen;
+        return Span { lanes: seen, ..Default::default() };
     }
-    let mut left = Vec::new();
-    let mut right = Vec::new();
-    for (line, solid) in lines {
+    let mut stripes = Vec::new();
+    let mut crossing = false;
+    for (line, stripe) in lines {
         let Some(x) = beside(line, pose, driven) else { continue };
         if x.abs() < 0.8 {
-            continue;
+            crossing = true;
+        } else {
+            stripes.push((x, *stripe));
         }
-        let side = if x < 0.0 { &mut left } else { &mut right };
-        side.push((x.abs(), *solid));
     }
     // Two solid edges bound the road. Otherwise the span only gives a
     // lower bound, since more lanes can lie beyond the dashes.
     let mut between_edges = None;
+    let mut narrow = false;
     let mut least = seen;
-    for &(l, solid_left) in &left {
-        for &(r, solid_right) in &right {
-            let width = l + r;
-            let lanes = (width / 3.75).round();
-            if lanes < 2.0 || !(3.4..=4.05).contains(&(width / lanes)) {
-                continue;
+    for &(l, left) in stripes.iter().filter(|(x, _)| *x < 0.0) {
+        for &(r, right) in stripes.iter().filter(|(x, _)| *x > 0.0) {
+            let Some(lanes) = fits(r - l) else { continue };
+            if left == Stripe::Solid && right == Stripe::Solid {
+                // A single lane between solids can be a ramp or just a
+                // restriction on changing lanes. Only veto extra lanes.
+                if lanes == 1 {
+                    narrow = true;
+                } else {
+                    between_edges = Some(lanes.min(between_edges.unwrap_or(lanes)));
+                }
             }
-            let lanes = lanes as usize;
-            if solid_left && solid_right {
-                between_edges = Some(lanes.min(between_edges.unwrap_or(lanes)));
+            if lanes >= 2 {
+                least = least.max(lanes);
             }
-            least = least.max(lanes);
         }
     }
-    between_edges.unwrap_or(least)
+    Span {
+        lanes: between_edges.unwrap_or(least),
+        edges: if narrow { Some(1) } else { between_edges },
+        divided: if crossing { 0 } else { beyond_dashes(&stripes) },
+    }
+}
+
+fn fits(width: f64) -> Option<usize> {
+    let lanes = (width / 3.75).round();
+    (lanes >= 1.0 && (3.4..=4.05).contains(&(width / lanes))).then_some(lanes as usize)
+}
+
+/// A divider beside the car means at least two lanes. Two dividers
+/// in the same frame have another lane outside each, even when both
+/// are on the same side of the car.
+fn beyond_dashes(stripes: &[(f64, Stripe)]) -> usize {
+    // Look only as far as the second divider. Leave room for the
+    // outside lane before a solid edge, and ignore paint beyond it.
+    let mut dividers: Vec<f64> = Vec::new();
+    let mut least = 0;
+    for &(x, stripe) in stripes {
+        if stripe != Stripe::Divider || x.abs() > 6.5 {
+            continue;
+        }
+        if stripes.iter().any(|&(y, kind)| kind == Stripe::Solid && x.signum() == y.signum() && y.abs() < x.abs() + 2.0)
+        {
+            continue;
+        }
+        if x.abs() <= 2.7 {
+            least = least.max(2);
+        }
+        for &y in &dividers {
+            if let Some(lanes) = fits((x - y).abs()) {
+                least = least.max(lanes + 2);
+            }
+        }
+        dividers.push(x);
+    }
+    least
 }
 
 /// Metres to the right where the line passes the car on this visit.
@@ -199,7 +299,7 @@ mod tests {
                 telemetry: Telemetry { speed_mps: 30.0, ..Default::default() },
             })
             .collect();
-        smooth(&mut frames, &driven, &poses);
+        smooth(&mut frames, &driven, &poses, &[]);
         frames.into_iter().map(|frame| frame.lanes).collect()
     }
 
@@ -224,5 +324,30 @@ mod tests {
         let mut lanes = [3; 81];
         lanes[32..49].fill(4);
         assert_eq!(road(&lanes), lanes);
+    }
+
+    #[test]
+    fn count_the_lanes_outside_parallel_dividers() {
+        use Stripe::{Divider, Solid};
+        assert_eq!(beyond_dashes(&[(1.9, Divider)]), 2);
+        assert_eq!(beyond_dashes(&[(5.6, Divider), (1.9, Divider)]), 3);
+        assert_eq!(beyond_dashes(&[(-5.6, Divider), (1.9, Divider)]), 4);
+        assert_eq!(beyond_dashes(&[(-5.6, Divider), (5.6, Divider)]), 5);
+        // A distant stripe on its own, a shoulder and a badly spaced pair.
+        assert_eq!(beyond_dashes(&[(5.6, Divider)]), 0);
+        assert_eq!(beyond_dashes(&[(-1.9, Divider), (1.9, Solid), (5.6, Divider)]), 2);
+        assert_eq!(beyond_dashes(&[(-1.9, Divider), (1.9, Divider), (2.8, Solid)]), 2);
+        assert_eq!(beyond_dashes(&[(-1.9, Divider), (3.0, Divider)]), 2);
+    }
+
+    #[test]
+    fn require_two_sightings_and_respect_narrower_edges() {
+        let count = |divided, edges| Span { lanes: 1, divided, edges };
+        let mut spans = [count(0, None), count(4, None), count(0, None)];
+        assert_eq!(repeated(spans.iter()), 0);
+        spans[2].divided = 3;
+        assert_eq!(repeated(spans.iter()), 3);
+        spans[0].edges = Some(2);
+        assert_eq!(repeated(spans.iter()), 0);
     }
 }
