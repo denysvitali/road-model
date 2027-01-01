@@ -12,6 +12,7 @@ mod ground;
 mod judge;
 mod kinds;
 mod labels;
+mod lane_count;
 mod lane_test;
 mod lanes;
 mod locate;
@@ -137,7 +138,13 @@ enum Command {
         depth: Option<PathBuf>,
     },
     /// Write the driven track as GeoJSON.
-    Track { video: PathBuf, output: PathBuf },
+    Track {
+        video: PathBuf,
+        output: PathBuf,
+        /// Include raw and smoothed lane counts from the whole drive's markings.
+        #[arg(long)]
+        markings: Option<PathBuf>,
+    },
     /// Save video frames as JPEG, named by their time in milliseconds.
     Frames {
         video: PathBuf,
@@ -283,6 +290,9 @@ enum Command {
         roads: PathBuf,
         /// GeoJSON from `markings`, of the whole video.
         markings: PathBuf,
+        /// Estimate the count with neighbouring frames.
+        #[arg(long)]
+        smooth: bool,
     },
     /// Count the labelled signs that a model finds.
     Evaluate { video: PathBuf, labels: PathBuf, model: PathBuf },
@@ -319,9 +329,10 @@ fn main() -> Result<()> {
             scene.select_depth();
             std::fs::write(output, serde_json::to_vec(&scene)?)?;
         }
-        Command::Track { video, output } => {
+        Command::Track { video, output, markings } => {
             let poses = video::read_track(&video)?;
-            write(&output, &geojson::track(&poses))?;
+            let counts = markings.map(|path| lane_count::estimate(&read(&path)?, &poses)).transpose()?;
+            write(&output, &geojson::track(&poses, counts.as_deref()))?;
             println!("{} frames with a position", poses.len());
         }
         Command::Frames { video, output, from, to } => {
@@ -483,8 +494,11 @@ fn main() -> Result<()> {
             let reader = Reader::load(&model, &Device::flex())?;
             paint_test::evaluate(&video, &PaintLabels::read(&labels)?, &reader, draw.as_deref())?;
         }
-        Command::EvaluateLanes { video, roads, markings } => {
-            println!("{}", lane_test::count(&read(&markings)?, &Roads::load(&roads)?, &video::read_track(&video)?)?);
+        Command::EvaluateLanes { video, roads, markings, smooth } => {
+            println!(
+                "{}",
+                lane_test::count(&read(&markings)?, &Roads::load(&roads)?, &video::read_track(&video)?, smooth)?
+            );
         }
         Command::Evaluate { video, labels, model } => {
             let model = train::load(&model, &Device::flex())?;

@@ -3,19 +3,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
-use crate::compare::{distance, seen_from};
 use crate::osm::{Roads, Way};
 use crate::route::route;
 use crate::track::Pose;
-
-/// Lanes are looked for this far to either side of the car, metres.
-const ASIDE: f64 = 15.0;
-/// The distance driven is off by this much at most, metres: times in the GeoJSON are rounded to
-/// 0.1 s, and bends are cut a bit.
-const SLACK: f64 = 15.0;
 
 /// Frames on one kind of road.
 #[derive(Default, Debug, PartialEq)]
@@ -32,36 +25,14 @@ pub struct Count {
 #[derive(Debug, PartialEq)]
 pub struct Counts(BTreeMap<(String, usize), Count>);
 
-struct Lane {
-    line: Vec<(f64, f64)>,
-    /// Metres the car had driven at the middle of the lane, and half the length of the lane.
-    middle: f64,
-    half: f64,
-}
-
 /// Takes the output of `markings` for the whole drive: a frame without a lane counts as wrong.
-pub fn count(json: &Value, roads: &Roads, poses: &[Pose]) -> Result<Counts> {
-    let driven: Vec<f64> = poses
-        .iter()
-        .scan(None, |last: &mut Option<((f64, f64), f64)>, pose| {
-            let at = (pose.latitude, pose.longitude);
-            let so_far = last.map_or(0.0, |(before, so_far)| so_far + distance(before, at));
-            *last = Some((at, so_far));
-            Some(so_far)
-        })
-        .collect();
-    let features = json["features"].as_array().context("not a GeoJSON feature collection")?;
-    let lanes = features.iter().filter(|f| f["properties"]["kind"] == "lane");
-    let lanes = lanes.map(|f| read(f, poses, &driven).context("lane without line, time or length"));
-    let lanes = lanes.collect::<Result<Vec<_>>>()?;
-
+pub fn count(json: &Value, roads: &Roads, poses: &[Pose], smooth: bool) -> Result<Counts> {
+    let estimates = crate::lane_count::estimate(json, poses)?;
     let mut counts = BTreeMap::<_, Count>::new();
-    for ((pose, spot), driven) in poses.iter().zip(route(roads, poses)).zip(&driven) {
+    for (spot, estimate) in route(roads, poses).into_iter().zip(estimates) {
         let Some(way) = spot.map(|spot| &roads.ways[spot.way]) else { continue };
         let Some(mapped) = painted_lanes(way) else { continue };
-        // The car may come by again, so a lane has to be from this time.
-        let now = lanes.iter().filter(|lane| (lane.middle - driven).abs() <= lane.half + SLACK);
-        let seen = now.filter(|lane| is_beside(&lane.line, pose)).count();
+        let seen = if smooth { estimate.lanes } else { estimate.raw };
         let count = counts.entry((way.tag("highway").unwrap_or_default().to_owned(), mapped)).or_default();
         count.frames += 1;
         count.right += usize::from(seen == mapped);
@@ -71,48 +42,25 @@ pub fn count(json: &Value, roads: &Roads, poses: &[Pose]) -> Result<Counts> {
     Ok(Counts(counts))
 }
 
-fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Lane> {
-    let points = feature["geometry"]["coordinates"].as_array()?;
-    let line = points.iter().map(|p| Some((p[1].as_f64()?, p[0].as_f64()?))).collect::<Option<_>>()?;
-    let time = feature["properties"]["time_s"].as_f64()?;
-    let next = poses.partition_point(|p| p.time < time);
-    let middle = match (next.checked_sub(1), poses.get(next)) {
-        (Some(last), Some(pose)) => {
-            let part = (time - poses[last].time) / (pose.time - poses[last].time);
-            driven[last] + part * (driven[next] - driven[last])
-        }
-        (None, _) => *driven.first()?,
-        (_, None) => *driven.last()?,
-    };
-    Some(Lane { line, middle, half: feature["properties"]["length_m"].as_f64()? / 2.0 })
-}
-
 /// Lanes of both directions, unless nobody knows or they aren't painted.
 fn painted_lanes(way: &Way) -> Option<usize> {
     let lanes = way.tag("lanes")?.parse().ok()?;
     (lanes > 0 && way.tag("lane_markings") != Some("no")).then_some(lanes)
 }
 
-/// Whether a line passes the car on its left or right.
-fn is_beside(line: &[(f64, f64)], pose: &Pose) -> bool {
-    let mut points = line.iter().map(|&at| seen_from(pose, at));
-    let Some(mut last) = points.next() else { return false };
-    points.any(|next| {
-        let [a, b] = [std::mem::replace(&mut last, next), next];
-        // Lanes that follow each other don't both count where they meet.
-        (a[1] < 0.0) != (b[1] < 0.0) && (a[0] - a[1] * (b[0] - a[0]) / (b[1] - a[1])).abs() < ASIDE
-    })
-}
-
 impl fmt::Display for Counts {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{:<16}{:>5}{:>8}{:>8}{:>12}{:>9}", "road", "lanes", "frames", "right", "off by <=1", "no lane")?;
+        let (mut frames, mut right, mut close) = (0, 0, 0);
         for ((highway, lanes), count) in &self.0 {
+            frames += count.frames;
+            right += count.right;
+            close += count.close;
             let share = |part: usize| 100.0 * part as f64 / count.frames as f64;
             let (right, close, none) = (share(count.right), share(count.close), share(count.none));
             write!(f, "\n{highway:<16}{lanes:>5}{:>8}{right:>7.0}%{close:>11.0}%{none:>8.0}%", count.frames)?;
         }
-        Ok(())
+        write!(f, "\nTotal {frames} frames, {right} right, {close} off by at most one")
     }
 }
 
@@ -170,10 +118,31 @@ mod tests {
             lane("shoulder", 7.0, [-5.0, 155.0], 7.5),
             lane("lane", 40.0, [-5.0, 155.0], 7.5),
         ] });
-        let counts = count(&found, &roads, &poses).unwrap();
+        let counts = count(&found, &roads, &poses, false).unwrap();
         // Nothing is known about the second road.
         let expected = Count { frames: 20, right: 6, close: 16, none: 4 };
         assert_eq!(counts.0, [(("motorway".to_owned(), 2), expected)].into());
+    }
+
+    #[test]
+    fn never_borrow_lanes_across_a_break_in_the_drive() {
+        let mut poses = drive((0..10).map(|i| (10.0 * f64::from(i), 0.0)));
+        for pose in &mut poses[5..] {
+            pose.time += 10.0;
+        }
+        let found = json!({"features": [lane("lane", 0.0, [-5.0, 35.0], 1.5)]});
+        let estimates = crate::lane_count::estimate(&found, &poses).unwrap();
+        let track = crate::geojson::track(&poses, Some(&estimates));
+        let points: Vec<_> = track["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| &p["properties"])
+            .filter(|p| p["kind"] == "frame")
+            .collect();
+        assert_eq!(points[4]["lanes_raw"], 0);
+        assert_eq!(points[4]["lanes"], 1);
+        assert_eq!(points[5]["lanes"], 0);
     }
 
     #[test]
@@ -188,7 +157,7 @@ mod tests {
             lane("lane", 0.0, whole, 19.5), lane("lane", -3.5, whole, 19.5),
             lane("lane", 0.0, whole, 59.5), lane("lane", 3.5, whole, 59.5),
         ] });
-        let counts = count(&found, &roads, &poses).unwrap();
+        let counts = count(&found, &roads, &poses, false).unwrap();
         let Count { frames, right, .. } = counts.0[&("primary".to_owned(), 2)];
         // Only where the car turns are both times near.
         assert!(frames == 80 && right >= 76, "{right} of {frames}");

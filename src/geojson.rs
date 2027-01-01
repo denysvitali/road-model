@@ -9,7 +9,7 @@ use crate::paint::Paint;
 use crate::track::Pose;
 
 /// The driven line in pieces, and a point per frame.
-pub fn track(poses: &[Pose]) -> Value {
+pub fn track(poses: &[Pose], counts: Option<&[crate::lane_count::Estimate]>) -> Value {
     let position = |p: &Pose| json!([round(p.longitude, 7), round(p.latitude, 7)]);
     // A line across a long pause would cut corners.
     let lines = poses.chunk_by(|a, b| b.time - a.time < 6.0).filter(|run| run.len() > 1).map(|run| {
@@ -18,8 +18,8 @@ pub fn track(poses: &[Pose]) -> Value {
             json!({ "kind": "track", "start_s": round(run[0].time, 3), "end_s": round(run[run.len() - 1].time, 3) }),
         )
     });
-    let points = poses.iter().map(|p| {
-        feature(
+    let points = poses.iter().enumerate().map(|(i, p)| {
+        let mut point = feature(
             json!({ "type": "Point", "coordinates": position(p) }),
             json!({
                 "kind": "frame",
@@ -29,7 +29,12 @@ pub fn track(poses: &[Pose]) -> Value {
                 "heading_deg": round(p.heading_deg, 2),
                 "speed_kmh": round(p.telemetry.speed_mps * 3.6, 1),
             }),
-        )
+        );
+        if let Some(counts) = counts {
+            point["properties"]["lanes_raw"] = json!(counts[i].raw);
+            point["properties"]["lanes"] = json!(counts[i].lanes);
+        }
+        point
     });
     json!({ "type": "FeatureCollection", "features": lines.chain(points).collect::<Vec<_>>() })
 }

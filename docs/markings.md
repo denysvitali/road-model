@@ -149,6 +149,29 @@ That alone cost two correct frames on a ramp on drive 1. Glare can break ordinar
 
 I found no clear long example without a centre line on drives 3, 6 or 7. The tests in [lanes.rs](../src/lanes.rs) cover both widths on a bend. Where only one edge is seen the rule cannot help.
 
+#### Counts from nearby frames
+
+To include the raw count (`lanes_raw`) and the estimate from nearby frames (`lanes`) on each point of the track, use the whole video's markings. Zero means no count. This works offline, including frames ahead of the car in time. Only evaluation uses OpenStreetMap.
+
+```sh
+mise exec -- cargo run --release -- track drive.mp4 track.geojson --markings markings.geojson
+mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson --smooth
+```
+
+The [estimate](../src/lane_count.rs) takes the median of visible counts up to 12 frames and 200 m either side. It needs at least three votes. At 22 m/s or faster, if fewer than two thirds agree and the median is below four, look up to 32 frames and 600 m either side. Use the wider vote only with two thirds agreement. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
+
+| Frames | Right, raw → smoothed | Off by one at most |
+| --- | --- | --- |
+| Drives 1–7, all 10,908 | 68.4 → 76.1 % | 90.3 → 93.1 % |
+| Drive 1, motorway with 3 | 55 → 67 % | 87 → 93 % |
+| Drive 2, motorway with 3 | 85 → 94 % | 99 → 100 % |
+| Drive 4, motorway with 2 | 81 → 88 % | 99 → 100 % |
+| Drive 4, motorway with 3 | 46 → 48 % | 96 → 100 % |
+| Drive 5, main road with 2 | 76 → 90 % | 97 → 100 % |
+| Drive 7, main road with 2 | 82 → 94 % | 99 → 100 % |
+
+These development results include every scored frame, even where the estimate is zero. There were 8,305 exact matches and 10,153 within one. Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right. On drive 1 the four-lane motorway fell from 8 to 7 % right.
+
 #### On a new drive
 
 Drive 8 is only for testing. It covers 5 km through a city, with 225 frames on roads with a known number of lanes.
@@ -157,9 +180,10 @@ Drive 8 is only for testing. It covers 5 km through a city, with 225 frames on r
 | --- | --- | --- |
 | Before the changes for low sun and lone solid lines | 37 % | 79 % |
 | With low sun and lone solid lines | 37 % | 86 % |
-| With the cycle lane rule as well | **36 %** (81/225) | **86 %** (193/225) |
+| With the cycle lane rule as well | 36 % (81/225) | 86 % (193/225) |
+| Same geometry, counts from nearby frames | **50.2 %** (113/225) | **94.7 %** (213/225) |
 
-The cycle lane rule did worse here. It was fixed on drives 1 to 7 and run once on drive 8. The idea came from seeing the earlier results on drive 8, so any gain there would have been a little optimistic.
+The cycle lane rule did worse here. The idea came from seeing the earlier results on drive 8, so any gain there would have been a little optimistic. The separate smoothing step gained 32 correct frames overall. Each change was fixed on drives 1 to 7 before scoring once on drive 8.
 
 Before the rule, 34 of 68 frames on streets with cycle lanes showed one lane instead of two and 24 were right. Often only the edges of the cycle lanes are painted. Elsewhere turning lanes and lanes beyond a central reservation are missed.
 
