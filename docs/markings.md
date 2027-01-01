@@ -158,19 +158,23 @@ mise exec -- cargo run --release -- track drive.mp4 track.geojson --markings mar
 mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson --smooth
 ```
 
+At 22 m/s or faster, first check the width between lines at least 40 m long on opposite sides of the car. Round the width to the nearest number of 3.75 m lanes. Require at least two lanes averaging 3.4–4.05 m each. Take the narrowest such span between solid lines as the road. Without a solid pair, a span only sets a lower bound since lanes can continue beyond the dashes.
+
 The [estimate](../src/lane_count.rs) takes the median of visible counts up to 12 frames and 200 m either side. It needs at least three votes. At 22 m/s or faster, if fewer than two thirds agree and the median is below four, look up to 32 frames and 600 m either side. Use the wider vote only with two thirds agreement. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
 
 | Frames | Right, raw → smoothed | Off by one at most |
 | --- | --- | --- |
-| Drives 1–7, all 10,908 | 68.4 → 76.1 % | 90.3 → 93.1 % |
-| Drive 1, motorway with 3 | 55 → 67 % | 87 → 93 % |
-| Drive 2, motorway with 3 | 85 → 94 % | 99 → 100 % |
-| Drive 4, motorway with 2 | 81 → 88 % | 99 → 100 % |
-| Drive 4, motorway with 3 | 46 → 48 % | 96 → 100 % |
+| Drives 1–7, all 10,908 | 68.4 → 79.1 % | 90.3 → 93.1 % |
+| Drive 1, motorway with 3 | 55 → 69 % | 87 → 93 % |
+| Drive 2, motorway with 3 | 85 → 95 % | 99 → 100 % |
+| Drive 4, motorway with 2 | 81 → 94 % | 99 → 100 % |
+| Drive 4, motorway with 3 | 46 → 68 % | 96 → 100 % |
 | Drive 5, main road with 2 | 76 → 90 % | 97 → 100 % |
 | Drive 7, main road with 2 | 82 → 94 % | 99 → 100 % |
 
-These development results include every scored frame, even where the estimate is zero. There were 8,305 exact matches and 10,153 within one. Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right. On drive 1 the four-lane motorway fell from 8 to 7 % right.
+The width check raised exact matches from 8,305 to 8,624. On drive 6 it lost two of the 27 frames on three-lane motorways (56 to 48 % right). Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right. On drive 1 the four-lane motorway fell from 8 to 7 % right.
+
+Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. The table includes all 10,908 remaining frames, with 2,284 errors including 85 missing predictions. Across all positioned frames 307 lack a prediction. The two groups overlap. The last two lines of `evaluate-lanes` report both totals.
 
 #### On a new drive
 
@@ -181,7 +185,7 @@ Drive 8 is only for testing. It covers 5 km through a city, with 225 frames on r
 | Before the changes for low sun and lone solid lines | 37 % | 79 % |
 | With low sun and lone solid lines | 37 % | 86 % |
 | With the cycle lane rule as well | 36 % (81/225) | 86 % (193/225) |
-| Same geometry, counts from nearby frames | **50.2 %** (113/225) | **94.7 %** (213/225) |
+| Same geometry, counts from nearby frames before the width check | **50.2 %** (113/225) | **94.7 %** (213/225) |
 
 The cycle lane rule did worse here. The idea came from seeing the earlier results on drive 8, so any gain there would have been a little optimistic. The separate smoothing step gained 32 correct frames overall. Each change was fixed on drives 1 to 7 before scoring once on drive 8.
 

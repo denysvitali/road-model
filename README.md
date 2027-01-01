@@ -3,7 +3,7 @@
 Finds street signs and road markings in drive videos and puts them on the map, to enrich
 [fsdviz](https://github.com/denysvitali/fsdviz). Training and inference are written in Rust.
 
-**Now:** of the signs in Tesla dashcam video it sees 77 %, reads 65 % and puts half on the map, by day and by night. It also maps the paint on the road and the lanes: on most motorways their number is right [over 80 % of the time](docs/markings.md#lanes), on main roads at night 76 %, and off by at most one 97 %. It is worse where a motorway widens for a while and into a low sun, and on a city drive it was right [36 % of the time](docs/markings.md#on-a-new-drive). [Using nearby frames](docs/markings.md#counts-from-nearby-frames) raises exact counts from 68.4 to 76.1 % on seven development drives and from 36 to 50.2 % on the city drive.
+**Now:** of the signs in Tesla dashcam video it sees 77 %, reads 65 % and puts half on the map, by day and by night. It also maps the paint on the road and the lanes: on most motorways their number is right [over 80 % of the time](docs/markings.md#lanes), on main roads at night 76 %, and off by at most one 97 %. It is worse where a motorway widens for a while and into a low sun, and on a city drive it was right [36 % of the time](docs/markings.md#on-a-new-drive). [Using nearby frames](docs/markings.md#counts-from-nearby-frames) raises exact counts from 68.4 to 79.1 % on seven development drives. The earlier version without the motorway width check raised the city score from 36 to 50.2 %.
 
 ## [Try the frame explorer ↗](https://denysvitali.github.io/road-model/)
 

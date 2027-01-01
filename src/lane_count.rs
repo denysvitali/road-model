@@ -11,8 +11,10 @@ const ASIDE: f64 = 15.0;
 /// The distance driven is off by this much at most, metres: times in the GeoJSON are rounded to
 /// 0.1 s, and bends are cut a bit.
 const SLACK: f64 = 15.0;
+/// Minimum speed for motorway width and longer smoothing windows, m/s.
+const FAST: f64 = 22.0;
 
-struct Lane {
+struct Path {
     line: Vec<(f64, f64)>,
     /// Metres the car had driven at the middle of the lane, and half the length of the lane.
     middle: f64,
@@ -39,15 +41,24 @@ pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
     let lanes = features.iter().filter(|f| f["properties"]["kind"] == "lane");
     let lanes = lanes.map(|f| read(f, poses, &driven).context("lane without line, time or length"));
     let lanes = lanes.collect::<Result<Vec<_>>>()?;
+    let lines: Vec<_> = features
+        .iter()
+        .filter_map(|f| {
+            let p = &f["properties"];
+            if p["kind"] != "marking" || p["class"] != "lane" || p["length_m"].as_f64()? < 40.0 {
+                return None;
+            }
+            let solid = p["pattern"] == "solid";
+            Some((read(f, poses, &driven)?, solid))
+        })
+        .collect();
 
     let mut frames: Vec<_> = poses
         .iter()
         .zip(&driven)
         .map(|(pose, driven)| {
-            // The car may come by again, so a lane has to be from this time.
-            let now = lanes.iter().filter(|lane| (lane.middle - driven).abs() <= lane.half + SLACK);
-            let seen = now.filter(|lane| is_beside(&lane.line, pose)).count();
-            Estimate { raw: seen, lanes: seen }
+            let seen = lanes.iter().filter(|lane| beside(lane, pose, *driven).is_some()).count();
+            Estimate { raw: seen, lanes: span(&lines, pose, *driven, seen) }
         })
         .collect();
     // Stay on one continuous stretch, even if the car returns to the same spot.
@@ -67,6 +78,7 @@ pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
 /// at the edge of the picture are easily lost.
 fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose]) {
     let mut votes = Vec::with_capacity(65);
+    let evidence: Vec<_> = frames.iter().map(|f| f.lanes).collect();
     for i in 0..frames.len() {
         for (neighbours, reach, local) in [(12, 200.0, true), (32, 600.0, false)] {
             votes.clear();
@@ -75,9 +87,9 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose]) {
             for j in start..end {
                 if (poses[i].time - poses[j].time).abs() <= 20.0
                     && (driven[i] - driven[j]).abs() <= reach
-                    && frames[j].raw != 0
+                    && evidence[j] != 0
                 {
-                    votes.push(frames[j].raw);
+                    votes.push(evidence[j]);
                 }
             }
             if votes.len() < 3 {
@@ -90,14 +102,14 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose]) {
             if local || agree {
                 frames[i].lanes = median;
             }
-            if poses[i].telemetry.speed_mps < 22.0 || median >= 4 || agree {
+            if poses[i].telemetry.speed_mps < FAST || median >= 4 || agree {
                 break;
             }
         }
     }
 }
 
-fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Lane> {
+fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Path> {
     let points = feature["geometry"]["coordinates"].as_array()?;
     let line = points.iter().map(|p| Some((p[1].as_f64()?, p[0].as_f64()?))).collect::<Option<_>>()?;
     let time = feature["properties"]["time_s"].as_f64()?;
@@ -110,17 +122,61 @@ fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Lane> {
         (None, _) => *driven.first()?,
         (_, None) => *driven.last()?,
     };
-    Some(Lane { line, middle, half: feature["properties"]["length_m"].as_f64()? / 2.0 })
+    Some(Path { line, middle, half: feature["properties"]["length_m"].as_f64()? / 2.0 })
 }
 
-/// Whether a line passes the car on its left or right.
-fn is_beside(line: &[(f64, f64)], pose: &Pose) -> bool {
-    let mut points = line.iter().map(|&at| seen_from(pose, at));
-    let Some(mut last) = points.next() else { return false };
-    points.any(|next| {
+/// On a fast road, an unseen dash can break up a row of lanes. Use the
+/// distance between lines across the car when it fits whole motorway lanes.
+fn span(lines: &[(Path, bool)], pose: &Pose, driven: f64, seen: usize) -> usize {
+    if pose.telemetry.speed_mps < FAST {
+        return seen;
+    }
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for (line, solid) in lines {
+        let Some(x) = beside(line, pose, driven) else { continue };
+        if x.abs() < 0.8 {
+            continue;
+        }
+        let side = if x < 0.0 { &mut left } else { &mut right };
+        side.push((x.abs(), *solid));
+    }
+    // Two solid edges bound the road. Otherwise the span only gives a
+    // lower bound, since more lanes can lie beyond the dashes.
+    let mut between_edges = None;
+    let mut least = seen;
+    for &(l, solid_left) in &left {
+        for &(r, solid_right) in &right {
+            let width = l + r;
+            let lanes = (width / 3.75).round();
+            if lanes < 2.0 || !(3.4..=4.05).contains(&(width / lanes)) {
+                continue;
+            }
+            let lanes = lanes as usize;
+            if solid_left && solid_right {
+                between_edges = Some(lanes.min(between_edges.unwrap_or(lanes)));
+            }
+            least = least.max(lanes);
+        }
+    }
+    between_edges.unwrap_or(least)
+}
+
+/// Metres to the right where the line passes the car on this visit.
+fn beside(path: &Path, pose: &Pose, driven: f64) -> Option<f64> {
+    if (path.middle - driven).abs() > path.half + SLACK {
+        return None;
+    }
+    let mut points = path.line.iter().map(|&at| seen_from(pose, at));
+    let mut last = points.next()?;
+    points.find_map(|next| {
         let [a, b] = [std::mem::replace(&mut last, next), next];
         // Lanes that follow each other don't both count where they meet.
-        (a[1] < 0.0) != (b[1] < 0.0) && (a[0] - a[1] * (b[0] - a[0]) / (b[1] - a[1])).abs() < ASIDE
+        if (a[1] < 0.0) == (b[1] < 0.0) {
+            return None;
+        }
+        let x = a[0] - a[1] * (b[0] - a[0]) / (b[1] - a[1]);
+        (x.abs() < ASIDE).then_some(x)
     })
 }
 

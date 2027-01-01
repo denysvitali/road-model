@@ -23,23 +23,29 @@ pub struct Count {
 
 /// By `highway` and `lanes`.
 #[derive(Debug, PartialEq)]
-pub struct Counts(BTreeMap<(String, usize), Count>);
+pub struct Counts {
+    roads: BTreeMap<(String, usize), Count>,
+    poses: usize,
+    missing: usize,
+}
 
 /// Takes the output of `markings` for the whole drive: a frame without a lane counts as wrong.
 pub fn count(json: &Value, roads: &Roads, poses: &[Pose], smooth: bool) -> Result<Counts> {
     let estimates = crate::lane_count::estimate(json, poses)?;
     let mut counts = BTreeMap::<_, Count>::new();
+    let mut missing = 0;
     for (spot, estimate) in route(roads, poses).into_iter().zip(estimates) {
+        let seen = if smooth { estimate.lanes } else { estimate.raw };
+        missing += usize::from(seen == 0);
         let Some(way) = spot.map(|spot| &roads.ways[spot.way]) else { continue };
         let Some(mapped) = painted_lanes(way) else { continue };
-        let seen = if smooth { estimate.lanes } else { estimate.raw };
         let count = counts.entry((way.tag("highway").unwrap_or_default().to_owned(), mapped)).or_default();
         count.frames += 1;
         count.right += usize::from(seen == mapped);
         count.close += usize::from(seen.abs_diff(mapped) <= 1);
         count.none += usize::from(seen == 0);
     }
-    Ok(Counts(counts))
+    Ok(Counts { roads: counts, poses: poses.len(), missing })
 }
 
 /// Lanes of both directions, unless nobody knows or they aren't painted.
@@ -51,16 +57,24 @@ fn painted_lanes(way: &Way) -> Option<usize> {
 impl fmt::Display for Counts {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{:<16}{:>5}{:>8}{:>8}{:>12}{:>9}", "road", "lanes", "frames", "right", "off by <=1", "no lane")?;
-        let (mut frames, mut right, mut close) = (0, 0, 0);
-        for ((highway, lanes), count) in &self.0 {
+        let (mut frames, mut right, mut close, mut none) = (0, 0, 0, 0);
+        for ((highway, lanes), count) in &self.roads {
             frames += count.frames;
             right += count.right;
             close += count.close;
+            none += count.none;
             let share = |part: usize| 100.0 * part as f64 / count.frames as f64;
             let (right, close, none) = (share(count.right), share(count.close), share(count.none));
             write!(f, "\n{highway:<16}{lanes:>5}{:>8}{right:>7.0}%{close:>11.0}%{none:>8.0}%", count.frames)?;
         }
-        write!(f, "\nTotal {frames} frames, {right} right, {close} off by at most one")
+        write!(f, "\nTotal {frames} frames, {right} right, {close} off by at most one, {none} without a prediction")?;
+        write!(
+            f,
+            "\n{} positioned frames, {} without a reference, {} without a prediction",
+            self.poses,
+            self.poses - frames,
+            self.missing
+        )
     }
 }
 
@@ -121,7 +135,33 @@ mod tests {
         let counts = count(&found, &roads, &poses, false).unwrap();
         // Nothing is known about the second road.
         let expected = Count { frames: 20, right: 6, close: 16, none: 4 };
-        assert_eq!(counts.0, [(("motorway".to_owned(), 2), expected)].into());
+        assert_eq!(counts.roads, [(("motorway".to_owned(), 2), expected)].into());
+        assert_eq!((counts.poses, counts.missing), (40, 24));
+    }
+
+    #[test]
+    fn motorway_edges_recover_a_missing_lane_and_exclude_a_shoulder() {
+        let mut poses = drive((0..20).map(|i| (10.0 * f64::from(i), 0.0)));
+        let edge = |east, pattern| {
+            let mut line = lane("marking", east, [-5.0, 195.0], 9.5);
+            line["properties"]["class"] = json!("lane");
+            line["properties"]["pattern"] = json!(pattern);
+            line
+        };
+        let found = json!({"features":[
+            lane("lane", 0.0, [-5.0,195.0],9.5),
+            edge(-9.375, "solid"), edge(1.875,"solid"), edge(5.625,"solid"),
+        ]});
+        let estimate = |poses: &[Pose]| crate::lane_count::estimate(&found, poses).unwrap();
+        assert_eq!(estimate(&poses)[5].lanes, 1);
+        for pose in &mut poses {
+            pose.telemetry.speed_mps = 30.0;
+        }
+        assert!(estimate(&poses).iter().all(|e| e.raw == 1 && e.lanes == 3));
+        let mut dashed = found;
+        dashed["features"][2]["properties"]["pattern"] = json!("dashed");
+        let estimates = crate::lane_count::estimate(&dashed, &poses).unwrap();
+        assert!(estimates.iter().all(|e| e.lanes == 4));
     }
 
     #[test]
@@ -158,7 +198,7 @@ mod tests {
             lane("lane", 0.0, whole, 59.5), lane("lane", 3.5, whole, 59.5),
         ] });
         let counts = count(&found, &roads, &poses, false).unwrap();
-        let Count { frames, right, .. } = counts.0[&("primary".to_owned(), 2)];
+        let Count { frames, right, .. } = counts.roads[&("primary".to_owned(), 2)];
         // Only where the car turns are both times near.
         assert!(frames == 80 && right >= 76, "{right} of {frames}");
     }
