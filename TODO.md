@@ -5,7 +5,7 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 ## Works
 
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
-- **Paint and lanes:** paint F1 rose from 87.84 to 88.45 % on 51 test views. The lane count is right 82 % of the time on most motorways and 72 % on main roads at night. That is no better than with the previous network. [Details](docs/markings.md)
+- **Paint and lanes:** paint F1 is 89.35 % on 41 test views. Since then training on washed-out views raised the share of frames with the right number of lanes from 63 to 68 % over all drives, and from 29 to 55 % on a motorway with three against the sun. [Details](docs/markings.md)
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
 - The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
 - [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.
@@ -16,9 +16,10 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
 - [ ] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards, so [the new model isn't in use](docs/segmentation.md#new-labels-for-drives-6-and-7). Find out why on the development views, not the test ones.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
-- [ ] Low sun: right number of lanes 29 % of the time on motorways with 3. Review more views against the sun of drive 1, outside its test stretches, and train the paint network on them
+- [ ] Low sun: motorways with 4 or 5 lanes are still wrong nine times out of ten. Look at how far to the side faint lines are found
+- [ ] Small roads with 2 lanes got worse with the current paint network, 62 → 36 %. Precision on the long drive fell as well: guard rails, cracks and seams
 - [ ] A new drive only for testing. The rules for lanes were chosen on the first five drives, so their scores flatter
-- [ ] City streets, and motorways where a third lane begins or ends (37 %). In the city two of three frames show no lane at all
+- [ ] City streets, and motorways where a third lane begins or ends (46 %). In the city half of the frames show no lane at all
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
 - [ ] Teeth of speed bumps pass for zebra crossings, and double bars that slow drivers down for stop lines
 - [ ] `compare --signs`: leave out signs with a distance plate below, and [finds that are no signs](docs/osm.md)

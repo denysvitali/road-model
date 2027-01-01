@@ -115,6 +115,61 @@ impl View {
         }
         bright
     }
+
+    /// Against a low sun paint is just 3 to 10 % brighter than the road, mostly not `bright`. Returns
+    /// places like that, if the whole view is washed out: elsewhere paint is clear, and what is
+    /// faint are cracks and seams. Averages a metre along the road, as its grain stands out as much.
+    pub fn faint(&self) -> Vec<bool> {
+        if !self.is_washed_out() {
+            return vec![false; ROWS * COLUMNS];
+        }
+        const ALONG: usize = 5;
+        const BESIDE: usize = 7;
+        const LEAST: f32 = 1.03;
+        let light = |at: usize| self.pixels[at].iter().map(|&v| f32::from(v)).sum::<f32>() / 3.0;
+        // Sums down each column, of the light and of the places seen.
+        let mut sums = vec![(0.0f32, 0usize); (ROWS + 1) * COLUMNS];
+        for at in 0..ROWS * COLUMNS {
+            let (light, seen) = if self.seen[at] { (light(at), 1) } else { (0.0, 0) };
+            sums[at + COLUMNS] = (sums[at].0 + light, sums[at].1 + seen);
+        }
+        let mean = |row: usize, column: usize| {
+            let (top, bottom) = (row.saturating_sub(ALONG), (row + ALONG + 1).min(ROWS));
+            let (a, b) = (sums[top * COLUMNS + column], sums[bottom * COLUMNS + column]);
+            (b.1 - a.1 == bottom - top).then(|| (b.0 - a.0) / (bottom - top) as f32)
+        };
+        let stands_out = |at: usize| {
+            let (row, column) = (at / COLUMNS, at % COLUMNS);
+            if column < BESIDE || column + BESIDE >= COLUMNS {
+                return false;
+            }
+            let [here, left, right] = [column, column - BESIDE, column + BESIDE].map(|c| mean(row, c));
+            here.zip(left).zip(right).is_some_and(|((here, left), right)| here > left.max(right) * LEAST)
+        };
+        (0..ROWS * COLUMNS).map(stands_out).collect()
+    }
+
+    /// Whether even the clearest hundredth of the road nearby hardly stands out from what is beside it.
+    fn is_washed_out(&self) -> bool {
+        const BESIDE: usize = 7;
+        /// Half the width of the road to look at, in columns, and its far end.
+        const HALF: usize = 150;
+        const FIRST: usize = 120;
+        const CLEAR: f32 = 0.2;
+        let light = |at: usize| self.pixels[at].iter().map(|&v| f32::from(v)).sum::<f32>() / 3.0;
+        let mut contrast = Vec::new();
+        for row in FIRST..ROWS {
+            for at in (COLUMNS / 2 - HALF..COLUMNS / 2 + HALF).map(|column| row * COLUMNS + column) {
+                let (left, right) = (at - BESIDE, at + BESIDE);
+                if self.seen[left] && self.seen[at] && self.seen[right] {
+                    let beside = light(left).max(light(right)).max(1.0);
+                    contrast.push(light(at) / beside - 1.0);
+                }
+            }
+        }
+        let clearest = contrast.len() * 99 / 100;
+        clearest < contrast.len() && *contrast.select_nth_unstable_by(clearest, f32::total_cmp).1 < CLEAR
+    }
 }
 
 /// The `bright` places that belong to things standing on or beside the road. Seen from above

@@ -41,6 +41,8 @@ impl Scene {
 
 /// Share of scenes on roads that a person reviewed, though they are few.
 const REVIEWED: f32 = 0.4;
+/// Share of the pictures that are washed out.
+const GLARE: f32 = 0.3;
 
 /// Paints roads.
 pub struct Crew {
@@ -110,6 +112,9 @@ impl Crew {
         for (kind, outline) in shapes {
             coat.apply(&road.bend(&outline), kind, corner, &mut pixels, &mut paint, &|at| view.seen[source(at)]);
         }
+        if rng.f32() < GLARE {
+            glare(&mut pixels, rng, |at| view.seen[source(at)]);
+        }
         develop(&mut pixels, rng);
         Scene { pixels, paint }
     }
@@ -124,7 +129,12 @@ fn maybe_paint(view: &View) -> Vec<bool> {
 
 /// What a person says is painted where. `None` where that is open.
 fn reviewed_paint(view: &View, labels: &Labelled) -> Vec<Option<Paint>> {
-    let maybe = maybe_paint(view);
+    let (maybe, faint) = (maybe_paint(view), view.faint());
+    // A bright dash makes the gap next to it seem faint.
+    let at_an_end = |at: usize| {
+        let (row, column) = (at / COLUMNS, at % COLUMNS);
+        (row.saturating_sub(6)..(row + 7).min(ROWS)).any(|r| maybe[r * COLUMNS + column])
+    };
     let paint = |at: usize| {
         let p = place((at / COLUMNS) as f64 + 0.5, (at % COLUMNS) as f64 + 0.5);
         if !view.seen[at] || labels.unsure.iter().any(|area| within(p, *area)) {
@@ -134,9 +144,9 @@ fn reviewed_paint(view: &View, labels: &Labelled) -> Vec<Option<Paint>> {
         match kinds().find(|k| *k != Paint::Nothing).or_else(|| kinds().next()) {
             Some(Paint::Nothing) => Some(Paint::Nothing),
             // Outlines are coarser than the paint.
-            Some(kind) => maybe[at].then_some(kind),
+            Some(kind) => (maybe[at] || kind == Paint::Line && faint[at] && !at_an_end(at)).then_some(kind),
             // Bright and not mentioned: nobody looked.
-            None => (!near(&maybe, at)).then_some(Paint::Nothing),
+            None => (!near(&maybe, at) && !faint[at]).then_some(Paint::Nothing),
         }
     };
     (0..ROWS * COLUMNS).map(paint).collect()
@@ -144,7 +154,7 @@ fn reviewed_paint(view: &View, labels: &Labelled) -> Vec<Option<Paint>> {
 
 /// What is painted where in a real view, as far as can be told without a person.
 fn known(view: &View, teacher: Option<&Reader>, device: &Device) -> Vec<Option<Paint>> {
-    let maybe = maybe_paint(view);
+    let (maybe, faint) = (maybe_paint(view), view.faint());
     let seen = teacher.map(|teacher| teacher.read(view, device));
     let paint = |at: usize| {
         if !view.seen[at] {
@@ -156,7 +166,7 @@ fn known(view: &View, teacher: Option<&Reader>, device: &Device) -> Vec<Option<P
         match (maybe[at], kind) {
             (true, Paint::Line | Paint::Zebra | Paint::Hatch) => Some(kind),
             // Bright, but not known, or known, but not bright: anything goes.
-            (false, Paint::Nothing) if !near(&maybe, at) => Some(Paint::Nothing),
+            (false, Paint::Nothing) if !near(&maybe, at) && !faint[at] => Some(Paint::Nothing),
             _ => None,
         }
     };
@@ -574,6 +584,22 @@ impl Coat {
     }
 }
 
+/// A low sun on the windscreen: a veil of light over everything. Cracks fade as much as paint does.
+fn glare(pixels: &mut [[f32; 3]], rng: &mut Rng, seen: impl Fn(usize) -> bool) {
+    let veil = 0.4 + 0.3 * rng.f32();
+    let veil = [1.0, 0.94, 1.0].map(|tint| veil * (tint + 0.06 * rng.f32()));
+    // Thicker to one side.
+    let (least, slope) = (0.4 + 0.3 * rng.f32(), 0.2 * rng.f32());
+    let mirror = rng.bool();
+    for (at, pixel) in pixels.iter_mut().enumerate().filter(|(at, _)| seen(*at)) {
+        let across = (at % WIDE) as f32 / WIDE as f32;
+        let share = least + slope * if mirror { 1.0 - across } else { across };
+        for (value, veil) in pixel.iter_mut().zip(veil) {
+            *value += (veil - *value) * share;
+        }
+    }
+}
+
 fn develop(pixels: &mut [[f32; 3]], rng: &mut Rng) {
     // Evening sun and shade under trees colour the whole picture.
     let warm = 0.85 + 0.3 * rng.f32();
@@ -629,5 +655,37 @@ mod tests {
         assert_eq!(paint[row + 141], Some(Paint::Nothing));
         assert_eq!(paint[row + 181], None);
         assert_eq!(paint[row + 120], Some(Paint::Nothing));
+    }
+
+    #[test]
+    fn faint_lines_are_not_taught_as_nothing() {
+        // Two faint lines, one reviewed, and a bright dash that ends at row 200.
+        let line = |at: usize, column: usize| (column..column + 3).contains(&(at % COLUMNS));
+        let light = |at: usize| match () {
+            () if line(at, 220) && at / COLUMNS >= 200 => 200,
+            () if line(at, 100) || line(at, 180) => 126,
+            () => 120,
+        };
+        let pixels = (0..ROWS * COLUMNS).map(|at| [light(at); 3]).collect();
+        let view = View { pixels, seen: vec![true; ROWS * COLUMNS] };
+        assert!(!view.bright()[100 * COLUMNS + 101]);
+        let along = |column: usize| {
+            let ([left, near], [right, far]) = (place(ROWS as f64, column as f64), place(0.0, column as f64 + 3.0));
+            Shape::Area { kind: Paint::Line, outline: vec![[left, near], [right, near], [right, far], [left, far]] }
+        };
+        let labels = Labelled { ms: 0, shapes: vec![along(100), along(220)], zones: Vec::new(), unsure: Vec::new() };
+        let paint = reviewed_paint(&view, &labels);
+        let at = |row: usize, column: usize| row * COLUMNS + column;
+        assert_eq!(paint[at(100, 101)], Some(Paint::Line));
+        assert_eq!(paint[at(100, 181)], None);
+        assert_eq!(paint[at(100, 140)], Some(Paint::Nothing));
+        assert_eq!((paint[at(203, 221)], paint[at(197, 221)]), (Some(Paint::Line), None));
+        let guess = known(&view, None, &Device::flex());
+        assert_eq!((guess[at(100, 101)], guess[at(100, 140)]), (None, Some(Paint::Nothing)));
+        // Where other paint is clear, a faint line is a crack.
+        let light = |at: usize| if (230..300).contains(&(at % COLUMNS)) && at % 10 < 3 { 200 } else { light(at) };
+        let pixels = (0..ROWS * COLUMNS).map(|at| [light(at); 3]).collect();
+        let clear = View { pixels, seen: vec![true; ROWS * COLUMNS] };
+        assert_eq!(known(&clear, None, &Device::flex())[at(100, 101)], Some(Paint::Nothing));
     }
 }

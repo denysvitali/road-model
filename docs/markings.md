@@ -29,7 +29,25 @@ When a new drive repeats an earlier test route, keep that part out of training t
 
 ### Current paint model
 
-We fine-tuned the previous model on drives 1, 3, 5, 6 and 7, using it as teacher on unreviewed views. Drives 6 and 7 added 31 reviewed views. The run took 99 steps in three minutes after preparation, with `--learning-rate 0.00015`. The labels of the two new drives were never published and are lost.
+Against a low sun dashes are just 3 to 10 % brighter than the road. Until now whatever was less than some 13 % brighter was taught as no paint in views without a review, so the network learned to overlook them. Two changes in training:
+
+- In a washed-out view what is faint counts as unknown, and as paint within a reviewed line. A view is washed out if even the clearest hundredth of it stands out by less than 20 %. Elsewhere paint is clear, and what is faint are cracks and seams.
+- 30 % of the pictures get a veil of light, which fades paint and cracks alike.
+
+15 minutes from the previous model on drives 1 to 5, with that as teacher and `--learning-rate 0.0005`. The same run without the changes is the control. On the 41 public test views, paint of any kind:
+
+| | Recall | Precision | F1 | Lanes right, drives 1, 3, 5, 6 and 7 |
+| --- | --- | --- | --- | --- |
+| Previous | 90.91 % | 87.22 % | 89.03 % | 31.3 % |
+| Control | 91.49 % | 87.47 % | 89.44 % | 33.6 % |
+| Faint paint on any road | 95.07 % | 82.29 % | 88.22 % | 40.2 % |
+| **Current** | 92.76 % | 86.18 % | 89.35 % | **43.1 %** |
+
+So the gain is in [lanes](#lanes), not in F1. Precision on the long drive fell from 83.0 to 75.2 %. The third row was a first try that took cracks for paint. The current model was made after seeing its scores, so they may flatter a little. Drives 6 and 7 were not trained on in this run.
+
+### Previous paint model
+
+We fine-tuned the one before it on drives 1, 3, 5, 6 and 7, using it as teacher on unreviewed views. Drives 6 and 7 added 31 reviewed views. The run took 99 steps in three minutes after preparation, with `--learning-rate 0.00015`. The labels of the two new drives were never published and are lost.
 
 We kept two stretches of drive 6 for testing, and excluded the part of drive 7 that revisits an earlier test route. The ten new views test lines only. We pooled the counts of painted and labelled places, then took the harmonic mean of precision and recall (F1).
 
@@ -40,7 +58,7 @@ We kept two stretches of drive 6 for testing, and excluded the part of drive 7 t
 | Any paint, all 51 | 88.12 → 89.88 % | 87.56 → 87.06 % | 87.84 → 88.45 % |
 | Lines, all 51 | 87.18 → 89.27 % | 88.04 → 87.07 % | 87.61 → 88.15 % |
 
-Recall for any paint improved on every drive tested. Precision fell most at night, from 93.2 to 91.3 %. [Lane counts](#lanes) did not improve.
+Recall for any paint improved on every drive tested. Precision fell most at night, from 93.2 to 91.3 %. Lane counts did not improve.
 
 Across the two full new drives the mapped length of the car’s lane went from 11.71 to 11.75 km. The portion with both edges reported fell from 10.92 to 10.66 km, almost entirely on drive 6. These lengths include training stretches and do not measure lane-count accuracy.
 
@@ -86,26 +104,28 @@ The number of lanes beside the car, against `lanes` in OpenStreetMap, at every f
 mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson
 ```
 
-The previous and the current paint network, with the same rules. Kinds of road with fewer than 100 frames in a drive are left out, except one:
+The previous and the current paint network, with the same rules. Kinds of road with fewer than 100 frames in a drive are left out, except three:
 
 | | Frames | Right | Off by one at most |
 | --- | --- | --- | --- |
-| Second drive, motorway with 3 | 3826 | 85 → 82 % | 99 → 97 % |
-| Second drive, main road with 2 | 332 | 60 → 60 % | 90 → 85 % |
-| Long drive, motorway with 2 | 2383 | 83 → 82 % | 99 → 99 % |
-| Long drive, motorway with 3 | 565 | 40 → 37 % | 95 → 96 % |
-| Long drive, main road with 2 | 310 | 81 → 83 % | 97 → 97 % |
-| Night, main road with 2 | 157 | 74 → 72 % | 97 → 97 % |
-| Drive 7, main road with 2 | 154 | 67 → 70 % | 99 → 98 % |
-| City, main road with 2 | 44 | 27 → 27 % | 36 → 32 % |
-| First drive, into a low sun, motorway with 2 | 332 | 30 → 36 % | 69 → 70 % |
-| First drive, into a low sun, motorway with 3 | 1120 | 26 → 29 % | 71 → 75 % |
-| First drive, into a low sun, motorway with 4 | 406 | 4 → 3 % | 22 → 20 % |
-| First drive, into a low sun, motorway with 5 | 145 | 7 → 8 % | 11 → 12 % |
-| First drive, ramp with 2 | 113 | 51 → 47 % | 96 → 93 % |
-| All seven drives, all roads | 10908 | 64.2 → 63.4 % | |
+| Second drive, motorway with 3 | 3826 | 82 → 85 % | 97 → 99 % |
+| Second drive, main road with 2 | 332 | 60 → 67 % | 85 → 93 % |
+| Long drive, motorway with 2 | 2383 | 82 → 81 % | 99 → 99 % |
+| Long drive, motorway with 3 | 565 | 37 → 46 % | 96 → 96 % |
+| Long drive, main road with 2 | 310 | 83 → 73 % | 97 → 98 % |
+| Night, main road with 2 | 157 | 72 → 76 % | 97 → 97 % |
+| Night, small road with 2 | 45 | 64 → 38 % | 98 → 98 % |
+| Drive 7, main road with 2 | 154 | 70 → 79 % | 98 → 99 % |
+| Drive 7, small road with 2 | 44 | 61 → 34 % | 93 → 95 % |
+| City, main road with 2 | 44 | 27 → 23 % | 32 → 45 % |
+| First drive, into a low sun, motorway with 2 | 332 | 36 → 48 % | 70 → 80 % |
+| First drive, into a low sun, motorway with 3 | 1120 | 29 → 55 % | 75 → 87 % |
+| First drive, into a low sun, motorway with 4 | 406 | 3 → 8 % | 20 → 24 % |
+| First drive, into a low sun, motorway with 5 | 145 | 8 → 7 % | 12 → 13 % |
+| First drive, ramp with 2 | 113 | 47 → 57 % | 93 → 93 % |
+| All seven drives, all roads | 10908 | 63.4 → 68.0 % | |
 
-So the current network finds more paint, but doesn't count lanes better. Compare lanes as well before replacing it. An earlier script, on slightly different frames, gave the previous network 78 % at night on main roads.
+Small roads got worse, and so did main roads on the long drive.
 
 These are whole drives, and the rules were chosen on them, so expect less elsewhere. A right number may also hide two mistakes that cancel out.
 
