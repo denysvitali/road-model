@@ -49,7 +49,7 @@ So the gain is in [lanes](#lanes), not in F1. Precision on the long drive fell f
 
 The view from above averages eight samples per pixel. Training varies exposure, gamma, shadows and glare. At inference the network sees RGB with fixed normalization. The local brightness checks for faint paint above are used to prepare training examples.
 
-On a low-sun development stretch of drive 1 (1,140–1,415 s), the same weights and the previous [lane estimator](#counts-from-nearby-frames) got 156 of 365 counts exactly right. Adjusting contrast across each washed-out view gave 147, boosting contrast against the nearby road gave 132 and brightening narrow strips gave 121. Seams and barriers stood out too. We kept the original input and weights.
+On a low-sun development stretch of drive 1 (1,140–1,415 s), the same weights and the default [lane estimator](#counts-from-nearby-frames) got 156 of 365 counts exactly right. Adjusting contrast across each washed-out view gave 147, boosting contrast against the nearby road gave 132 and brightening narrow strips gave 121. Seams and barriers stood out too. We kept the original input and weights.
 
 ### Previous paint model
 
@@ -166,32 +166,44 @@ mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings
 
 At 22 m/s or faster, first check the width between lines at least 40 m long on opposite sides of the car. Round the width to the nearest number of 3.75 m lanes. Require at least two lanes averaging 3.4–4.05 m each. Take the narrowest such span between solid lines as the road. Without a solid pair, a span only sets a lower bound since lanes can continue beyond the dashes.
 
-**Lanes beyond dashes.** At the same speed, a divider beside the car implies at least two lanes. Two parallel dividers 3.75 m apart imply at least three, even on the same side of the car. At 7.5 m apart they imply four. Only pair dividers in the same frame. Combining opposite sides from different frames can count a lane twice when the car changes lanes.
+**Experimental lanes beyond dashes**
+
+Add `--beyond-dashes` to either command above to try this. At the same speed, a divider beside the car suggests at least two lanes. Two parallel dividers 3.75 m apart imply at least three, even on the same side of the car. At 7.5 m apart they imply four. Only pair dividers in the same frame. Combining opposite sides from different frames can count a lane twice when the car changes lanes.
 
 - Look for lines at least 40 m long with 1.5–6 m dashes, gaps of 5–60 m and a dash plus gap of at least 10 m. Glare can hide several dashes in a row.
 - Skip frames with a line within 0.8 m of the car's centre for this check. Use a lone divider up to 2.7 m away and pairs up to 6.5 m either side. A solid line on the same side must leave at least 2 m beyond the divider.
 - Before taking the median, raise the count only if at least two frames within 32 frames, 600 m and 20 s support that many lanes. A narrower pair of solid edges anywhere in that window vetoes the increase, including a single lane between solids.
 
-The [estimate](../src/lane_count.rs) takes the median of visible counts up to 12 frames and 200 m either side. It needs at least three votes. At 22 m/s or faster, if fewer than two thirds agree and the median is below four, look up to 32 frames and 600 m either side. Use the wider vote only with two thirds agreement. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
+Both versions of the [estimator](../src/lane_count.rs) take the median of visible counts up to 12 frames and 200 m either side. They need at least three votes. At 22 m/s or faster, if fewer than two thirds agree and the median is below four, look up to 32 frames and 600 m either side. Use the wider vote only with two thirds agreement. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
 
-| Frames | Right, raw → smoothed | Off by one at most |
-| --- | --- | --- |
-| Drives 1–7, all 10,908 | 68.4 → 82.5 % | 90.3 → 96.8 % |
-| Drive 1, motorway with 2 | 44 → 87 % | 80 → 100 % |
-| Drive 1, motorway with 3 | 55 → 86 % | 87 → 100 % |
-| Drive 1, motorway with 4 | 8 → 15 % | 24 → 82 % |
-| Drive 1, motorway with 5 | 7 → 9 % | 13 → 78 % |
-| Drive 2, motorway with 3 | 85 → 95 % | 99 → 100 % |
-| Drive 4, motorway with 2 | 81 → 94 % | 99 → 100 % |
-| Drive 4, motorway with 3 | 46 → 68 % | 96 → 100 % |
-| Drive 5, main road with 2 | 76 → 90 % | 97 → 100 % |
-| Drive 7, main road with 2 | 82 → 94 % | 99 → 100 % |
+| Frames | Raw exact | Smoothed exact | With `--beyond-dashes` | Off by at most one, smoothed → experimental |
+| --- | --- | --- | --- | --- |
+| Drives 1–7, all 10,908 | 68.4 % | 79.1 % | 82.5 % | 93.1 → 96.8 % |
+| Of those, 370 on reserved stretches | 63.8 % | **70.3 %** | 63.0 % | 94.6 → 96.8 % |
+| Drive 1, motorway with 2 | 44 % | 53 % | 87 % | 99 → 100 % |
+| Drive 1, motorway with 3 | 55 % | 69 % | 86 % | 93 → 100 % |
+| Drive 1, motorway with 4 | 8 % | 7 % | 15 % | 24 → 82 % |
+| Drive 1, motorway with 5 | 7 % | 9 % | 9 % | 12 → 78 % |
+| Drive 2, motorway with 3 | 85 % | 95 % | 95 % | 100 → 100 % |
+| Drive 4, motorway with 2 | 81 % | 94 % | 94 % | 100 → 100 % |
+| Drive 4, motorway with 3 | 46 % | 68 % | 68 % | 100 → 100 % |
+| Drive 5, main road with 2 | 76 % | 90 % | 90 % | 100 → 100 % |
+| Drive 7, main road with 2 | 82 % | 94 % | 94 % | 100 → 100 % |
 
-The width check raised exact matches from 8,305 to 8,624. Counting beyond dashes raised them to **8,995**. It corrected 438 frames and lost 67 previously correct ones. Drive 1 gained 345 net and drive 2 gained 26. Counts on drives 3–7 stayed the same. On the five-lane motorway 121 counts changed and none of those became exact.
+**Why the dash check stays opt-in.** The seven drives include roads used to develop the rule. On the reserved stretches exact matches fell from 260 to 233 of 370, even though the number within one rose from 350 to 358. These stretches were set aside for signs and paint. Lane references come from OpenStreetMap.
 
-These are development drives. Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right with the raw counts. On drive 6 the width check lost two of the 27 frames on three-lane motorways (56 to 48 % right).
+To reproduce the reserved score, pass the drive's `labels.json` to `evaluate-lanes`. The route and predictions still use the whole drive. Only the score is restricted to the listed time intervals, including the start and excluding the end.
 
-Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. The table includes all 10,908 remaining frames, with 1,913 errors including 82 missing predictions. Across all positioned frames 304 lack a prediction. The two groups overlap. The last two lines of `evaluate-lanes` report both totals.
+```sh
+mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson --smooth --labels labels.json
+mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson --smooth --labels labels.json --beyond-dashes
+```
+
+Across the full drives the width check raised exact matches from 8,305 to 8,624. Counting beyond dashes raised them to 8,995. It corrected 438 frames and lost 67 previously correct ones. Drive 1 gained 345 net and drive 2 gained 26. Counts on drives 3–7 stayed the same. On the five-lane motorway 121 counts changed and none of those became exact.
+
+Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right with the raw counts. On drive 6 the width check lost two of the 27 frames on three-lane motorways (56 to 48 % right).
+
+Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,284 wrong including 85 missing predictions. The experiment got 1,913 wrong including 82 missing predictions. Across all positioned frames 307 lack a prediction by default and 304 with the experiment. The last two lines of `evaluate-lanes` report both totals.
 
 #### On a new drive
 

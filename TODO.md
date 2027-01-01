@@ -5,7 +5,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 ## Works
 
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
-- Paint F1 is 89.35 % on 41 test views. [Counts from nearby frames](docs/markings.md#counts-from-nearby-frames) raise exact matches from 68.4 to 82.5 % on drives 1–7. Counting beyond dashes gained 371 frames. On [drive 9](docs/markings.md#on-a-new-drive) the estimate got 81.7 %, below the 89.1 % for always guessing two. Use `track --markings` for both counts and `evaluate-lanes --smooth` to score the estimate.
+- Paint F1 is 89.35 % on 41 test views. [Counts from nearby frames](docs/markings.md#counts-from-nearby-frames) raise exact matches from 68.4 to 79.1 % on drives 1–7. The optional `--beyond-dashes` gained 371 frames overall but lost 27 on reserved stretches. On [drive 9](docs/markings.md#on-a-new-drive) the estimate got 81.7 %, below the 89.1 % for always guessing two.
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
 - The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
 - [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.
@@ -14,12 +14,12 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 ## Next
 
 - [ ] **Next: lanes beyond a hatched area between directions.** Check the hairpins on drive 4 at 797–845 s.
-- [ ] Separate ramps and junctions before smoothing lane counts. Check against fresh labels on development roads. For 99.9 % exact, at most 10 of 10,908 frames can be wrong. Currently 1,913 are wrong. Another 500 positioned frames lack a usable reference.
+- [ ] Separate ramps and junctions before smoothing lane counts. For 99.9 % exact, at most 10 of 10,908 frames can be wrong. Currently 2,284 are wrong. Another 500 positioned frames lack a usable reference.
 - [ ] Find fresh development footage of streets with cycle lanes and no centre line. The [rule for short dashes](docs/markings.md#between-cycle-lanes) helped on synthetic roads only. Leave drive 8 for testing.
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
 - [ ] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards, so [the new model isn't in use](docs/segmentation.md#new-labels-for-drives-6-and-7). Find out why on the development views, not the test ones.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
-- [ ] Recover distant dividers in low sun. Four and five lanes are still only 15 and 9 % exact. [Boosting contrast](docs/markings.md#contrast-at-inference) hurt on the development stretch.
+- [ ] Check distant motorway dividers on fresh development footage. Even with `--beyond-dashes`, four and five lanes are only 15 and 9 % exact. [Boosting contrast](docs/markings.md#contrast-at-inference) hurt on the development stretch.
 - [ ] Check guard rails, cracks and seams on the long drive, where paint precision fell to 75 %.
 - [ ] Label signs, paint and surfaces of drive 8, to test the other networks there too
 - [ ] Improve city streets and short third lanes on motorways. On drive 4 those motorways score 46 % raw and 68 % smoothed.
@@ -40,6 +40,6 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
    mise exec -- cargo run --release -- train-paint data/paint-new.model data/drive{1,2,3,4,5} --minutes 60 --from data/paint.model
    ```
 
-6. Compare both with `evaluate-paint` and `evaluate-lanes` (`evaluate` and `score` for signs). Only if the new one is better, replace the old one, update the tables and push.
+6. Compare both with `evaluate-paint` and `evaluate-lanes` (`evaluate` and `score` for signs). Check exact counts on the whole drive and on reserved stretches with `evaluate-lanes --smooth --labels data/driveN/labels.json`. Only if the new one is better, replace the old one, update the tables and push.
 
 Before blaming a network for a missing lane, look at the picture: at night the "missing" edge lines were mostly kerbs without paint.

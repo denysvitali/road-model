@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use anyhow::Result;
-use serde_json::Value;
+use anyhow::{Result, ensure};
 
+use crate::labels::Labels;
 use crate::osm::{Roads, Way};
 use crate::route::route;
 use crate::track::Pose;
@@ -29,13 +29,23 @@ pub struct Counts {
     missing: usize,
 }
 
-/// Takes the output of `markings` for the whole drive: a frame without a lane counts as wrong.
-pub fn count(json: &Value, roads: &Roads, poses: &[Pose], smooth: bool) -> Result<Counts> {
-    let estimates = crate::lane_count::estimate(json, poses)?;
+/// Route and estimate on the whole drive. Only restrict which frames are scored.
+pub fn count(
+    roads: &Roads,
+    poses: &[Pose],
+    lanes: impl ExactSizeIterator<Item = usize>,
+    labels: Option<&Labels>,
+) -> Result<Counts> {
+    ensure!(lanes.len() == poses.len(), "expected a lane count for every positioned frame");
     let mut counts = BTreeMap::<_, Count>::new();
-    let mut missing = 0;
-    for (spot, estimate) in route(roads, poses).into_iter().zip(estimates) {
-        let seen = if smooth { estimate.lanes } else { estimate.raw };
+    let (mut frames, mut missing) = (0, 0);
+    for ((pose, spot), seen) in poses.iter().zip(route(roads, poses)).zip(lanes) {
+        if let Some(labels) = labels
+            && !labels.stretches.iter().any(|&[from, to]| (from..to).contains(&pose.time))
+        {
+            continue;
+        }
+        frames += 1;
         missing += usize::from(seen == 0);
         let Some(way) = spot.map(|spot| &roads.ways[spot.way]) else { continue };
         let Some(mapped) = painted_lanes(way) else { continue };
@@ -45,7 +55,8 @@ pub fn count(json: &Value, roads: &Roads, poses: &[Pose], smooth: bool) -> Resul
         count.close += usize::from(seen.abs_diff(mapped) <= 1);
         count.none += usize::from(seen == 0);
     }
-    Ok(Counts { roads: counts, poses: poses.len(), missing })
+    ensure!(labels.is_none() || frames > 0, "no positioned frames in the reserved stretches");
+    Ok(Counts { roads: counts, poses: frames, missing })
 }
 
 /// Lanes of both directions, unless nobody knows or they aren't painted.
@@ -82,7 +93,7 @@ impl fmt::Display for Counts {
 mod tests {
     use super::*;
     use crate::track::LocalFrame;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn road(id: i64, nodes: [i64; 2], along: [f64; 2], tags: &[(&str, &str)]) -> Way {
         let ground = LocalFrame::new(46.0, 9.0);
@@ -132,7 +143,8 @@ mod tests {
             lane("shoulder", 7.0, [-5.0, 155.0], 7.5),
             lane("lane", 40.0, [-5.0, 155.0], 7.5),
         ] });
-        let counts = count(&found, &roads, &poses, false).unwrap();
+        let estimates = crate::lane_count::estimate(&found, &poses, false).unwrap();
+        let counts = count(&roads, &poses, estimates.iter().map(|e| e.raw), None).unwrap();
         // Nothing is known about the second road.
         let expected = Count { frames: 20, right: 6, close: 16, none: 4 };
         assert_eq!(counts.roads, [(("motorway".to_owned(), 2), expected)].into());
@@ -152,7 +164,7 @@ mod tests {
             lane("lane", 0.0, [-5.0,195.0],9.5),
             edge(-9.375, "solid"), edge(1.875,"solid"), edge(5.625,"solid"),
         ]});
-        let estimate = |poses: &[Pose]| crate::lane_count::estimate(&found, poses).unwrap();
+        let estimate = |poses: &[Pose]| crate::lane_count::estimate(&found, poses, false).unwrap();
         assert_eq!(estimate(&poses)[5].lanes, 1);
         for pose in &mut poses {
             pose.telemetry.speed_mps = 30.0;
@@ -160,7 +172,7 @@ mod tests {
         assert!(estimate(&poses).iter().all(|e| e.raw == 1 && e.lanes == 3));
         let mut dashed = found;
         dashed["features"][2]["properties"]["pattern"] = json!("dashed");
-        let estimates = crate::lane_count::estimate(&dashed, &poses).unwrap();
+        let estimates = crate::lane_count::estimate(&dashed, &poses, false).unwrap();
         assert!(estimates.iter().all(|e| e.lanes == 4));
     }
 
@@ -187,11 +199,13 @@ mod tests {
             stripe(1.875, 95.0, Some((4.5, 7.5))),
             stripe(5.625, 95.0, Some((3.0, 21.0))),
         ]});
-        let counts = |poses: &[Pose]| crate::lane_count::estimate(&found, poses).unwrap();
+        let counts = |poses: &[Pose]| crate::lane_count::estimate(&found, poses, true).unwrap();
         assert!(counts(&poses).iter().all(|e| e.lanes == 1));
         for pose in &mut poses {
             pose.telemetry.speed_mps = 25.0;
         }
+        let usual = crate::lane_count::estimate(&found, &poses, false).unwrap();
+        assert!(usual.iter().all(|e| e.lanes == 1));
         let estimates = counts(&poses);
         assert!(estimates.iter().all(|e| e.raw == 1));
         assert_eq!(estimates[16].lanes, 3);
@@ -211,7 +225,7 @@ mod tests {
         let count = |lines: Vec<Value>| {
             let mut features = vec![lane("lane", 0.0, [-5.0, 395.0], 7.8)];
             features.extend(lines);
-            crate::lane_count::estimate(&json!({ "features": features }), &poses).unwrap()[8].lanes
+            crate::lane_count::estimate(&json!({ "features": features }), &poses, true).unwrap()[8].lanes
         };
         let dash = Some((4.5, 7.5));
         assert_eq!(count(vec![stripe(-1.875, 45.0, dash), stripe(1.875, 245.0, dash)]), 2);
@@ -228,7 +242,7 @@ mod tests {
             pose.time += 10.0;
         }
         let found = json!({"features": [lane("lane", 0.0, [-5.0, 35.0], 1.5)]});
-        let estimates = crate::lane_count::estimate(&found, &poses).unwrap();
+        let estimates = crate::lane_count::estimate(&found, &poses, false).unwrap();
         let track = crate::geojson::track(&poses, Some(&estimates));
         let points: Vec<_> = track["features"]
             .as_array()
@@ -254,10 +268,27 @@ mod tests {
             lane("lane", 0.0, whole, 19.5), lane("lane", -3.5, whole, 19.5),
             lane("lane", 0.0, whole, 59.5), lane("lane", 3.5, whole, 59.5),
         ] });
-        let counts = count(&found, &roads, &poses, false).unwrap();
+        let estimates = crate::lane_count::estimate(&found, &poses, false).unwrap();
+        let counts = count(&roads, &poses, estimates.iter().map(|e| e.raw), None).unwrap();
         let Count { frames, right, .. } = counts.roads[&("primary".to_owned(), 2)];
         // Only where the car turns are both times near.
         assert!(frames == 80 && right >= 76, "{right} of {frames}");
+    }
+
+    #[test]
+    fn score_only_reserved_frames_including_missing_predictions() {
+        let roads = Roads {
+            ways: vec![road(1, [1, 2], [-50.0, 450.0], &[("highway", "primary"), ("lanes", "2")])],
+            points: vec![],
+        };
+        let poses = drive((0..6).map(|i| (10.0 * f64::from(i), 0.0)));
+        let mut labels = Labels { stretches: vec![[1.0, 3.0], [4.0, 5.0]], signs: vec![] };
+        let score = |labels: &Labels| count(&roads, &poses, [0, 2, 0, 1, 2, 0].into_iter(), Some(labels));
+        let counts = score(&labels).unwrap();
+        assert_eq!((counts.poses, counts.missing), (3, 1));
+        assert_eq!(counts.roads[&("primary".to_owned(), 2)], Count { frames: 3, right: 2, close: 2, none: 1 });
+        labels.stretches.clear();
+        assert!(score(&labels).is_err());
     }
 
     #[test]

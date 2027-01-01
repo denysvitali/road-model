@@ -66,7 +66,7 @@ pub struct Estimate {
     pub lanes: usize,
 }
 
-pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
+pub fn estimate(json: &Value, poses: &[Pose], beyond_dashes: bool) -> Result<Vec<Estimate>> {
     let driven: Vec<f64> = poses
         .iter()
         .scan(None, |last: &mut Option<((f64, f64), f64)>, pose| {
@@ -105,7 +105,7 @@ pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
         .chunk_by(|a, b| b.time - a.time < 4.0 && distance((a.latitude, a.longitude), (b.latitude, b.longitude)) < 60.0)
     {
         let end = start + run.len();
-        smooth(&mut frames[start..end], &driven[start..end], run, &lines);
+        smooth(&mut frames[start..end], &driven[start..end], run, &lines, beyond_dashes);
         start = end;
     }
     Ok(frames)
@@ -114,17 +114,18 @@ pub fn estimate(json: &Value, poses: &[Pose]) -> Result<Vec<Estimate>> {
 /// A median ignores brief misses. On a fast road look farther when the
 /// nearby frames disagree, unless they show a widening. Distant lanes
 /// at the edge of the picture are easily lost.
-fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], lines: &[(Path, Stripe)]) {
+fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], lines: &[(Path, Stripe)], beyond_dashes: bool) {
     let nearby = |i: usize, (neighbours, reach): (usize, f64)| {
         let start = i.saturating_sub(neighbours);
         let end = (i + neighbours + 1).min(poses.len());
         (start..end)
             .filter(move |&j| (poses[i].time - poses[j].time).abs() <= 20.0 && (driven[i] - driven[j]).abs() <= reach)
     };
-    let spans: Vec<_> = frames.iter().enumerate().map(|(i, f)| span(lines, &poses[i], driven[i], f.raw)).collect();
+    let spans: Vec<_> =
+        frames.iter().enumerate().map(|(i, f)| span(lines, &poses[i], driven[i], f.raw, beyond_dashes)).collect();
     for (i, frame) in frames.iter_mut().enumerate() {
         frame.lanes = spans[i].lanes;
-        if poses[i].telemetry.speed_mps >= FAST {
+        if beyond_dashes && poses[i].telemetry.speed_mps >= FAST {
             let least = repeated(nearby(i, FAR).map(|j| &spans[j]));
             frame.lanes = frame.lanes.max(least);
         }
@@ -185,7 +186,7 @@ fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Path> {
 
 /// On a fast road, an unseen dash can break up a row of lanes. Use the
 /// distance between lines across the car when it fits whole motorway lanes.
-fn span(lines: &[(Path, Stripe)], pose: &Pose, driven: f64, seen: usize) -> Span {
+fn span(lines: &[(Path, Stripe)], pose: &Pose, driven: f64, seen: usize, use_dashes: bool) -> Span {
     if pose.telemetry.speed_mps < FAST {
         return Span { lanes: seen, ..Default::default() };
     }
@@ -224,7 +225,7 @@ fn span(lines: &[(Path, Stripe)], pose: &Pose, driven: f64, seen: usize) -> Span
     Span {
         lanes: between_edges.unwrap_or(least),
         edges: if narrow { Some(1) } else { between_edges },
-        divided: if crossing { 0 } else { beyond_dashes(&stripes) },
+        divided: if use_dashes && !crossing { beyond_dashes(&stripes) } else { 0 },
     }
 }
 
@@ -299,7 +300,7 @@ mod tests {
                 telemetry: Telemetry { speed_mps: 30.0, ..Default::default() },
             })
             .collect();
-        smooth(&mut frames, &driven, &poses, &[]);
+        smooth(&mut frames, &driven, &poses, &[], false);
         frames.into_iter().map(|frame| frame.lanes).collect()
     }
 

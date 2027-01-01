@@ -5,7 +5,7 @@ Finds street signs and road markings in drive videos and puts them on the map, t
 
 It sees 77 % of the signs in Tesla dashcam video, reads 65 % and puts half on the map, by day and by night. It also maps [road markings and lanes](docs/markings.md#lanes).
 
-Across seven development drives, the mapped lanes give the exact count on 68.4 % of 10,908 frames with a reference. [Using nearby frames and the spacing of motorway dashes](docs/markings.md#counts-from-nearby-frames) raises that to **82.5 %**. Four or five lanes in low sun and short turn lanes are still hard. On [two other drives](docs/markings.md#on-a-new-drive) the estimate scored 50.2 % in the city before the motorway checks and 81.7 % on drive 9.
+Across seven development drives, the mapped lanes give the exact count on 68.4 % of 10,908 frames with a reference. [Using nearby frames](docs/markings.md#counts-from-nearby-frames) raises that to **79.1 %**. An experimental check for lanes beyond dashes reaches 82.5 % overall but falls from 70.3 to 63.0 % on reserved stretches, so it stays opt-in. On [two other drives](docs/markings.md#on-a-new-drive) the estimate scored 50.2 % in the city before the motorway checks and 81.7 % on drive 9.
 
 ## [Try the frame explorer ↗](https://denysvitali.github.io/road-model/)
 

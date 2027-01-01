@@ -144,6 +144,9 @@ enum Command {
         /// Include raw and smoothed lane counts from the whole drive's markings.
         #[arg(long)]
         markings: Option<PathBuf>,
+        /// Experimental. Infer extra motorway lanes beyond repeated dashes.
+        #[arg(long, requires = "markings")]
+        beyond_dashes: bool,
     },
     /// Save video frames as JPEG, named by their time in milliseconds.
     Frames {
@@ -293,6 +296,12 @@ enum Command {
         /// Estimate the count with neighbouring frames.
         #[arg(long)]
         smooth: bool,
+        /// Experimental. Infer extra motorway lanes beyond repeated dashes.
+        #[arg(long, requires = "smooth")]
+        beyond_dashes: bool,
+        /// Score only the reserved stretches in this drive's labels.json.
+        #[arg(long)]
+        labels: Option<PathBuf>,
     },
     /// Count the labelled signs that a model finds.
     Evaluate { video: PathBuf, labels: PathBuf, model: PathBuf },
@@ -329,9 +338,9 @@ fn main() -> Result<()> {
             scene.select_depth();
             std::fs::write(output, serde_json::to_vec(&scene)?)?;
         }
-        Command::Track { video, output, markings } => {
+        Command::Track { video, output, markings, beyond_dashes } => {
             let poses = video::read_track(&video)?;
-            let counts = markings.map(|path| lane_count::estimate(&read(&path)?, &poses)).transpose()?;
+            let counts = markings.map(|path| lane_count::estimate(&read(&path)?, &poses, beyond_dashes)).transpose()?;
             write(&output, &geojson::track(&poses, counts.as_deref()))?;
             println!("{} frames with a position", poses.len());
         }
@@ -494,11 +503,12 @@ fn main() -> Result<()> {
             let reader = Reader::load(&model, &Device::flex())?;
             paint_test::evaluate(&video, &PaintLabels::read(&labels)?, &reader, draw.as_deref())?;
         }
-        Command::EvaluateLanes { video, roads, markings, smooth } => {
-            println!(
-                "{}",
-                lane_test::count(&read(&markings)?, &Roads::load(&roads)?, &video::read_track(&video)?, smooth)?
-            );
+        Command::EvaluateLanes { video, roads, markings, smooth, beyond_dashes, labels } => {
+            let poses = video::read_track(&video)?;
+            let estimates = lane_count::estimate(&read(&markings)?, &poses, beyond_dashes)?;
+            let labels = labels.as_deref().map(Labels::read).transpose()?;
+            let lanes = estimates.iter().map(|e| if smooth { e.lanes } else { e.raw });
+            println!("{}", lane_test::count(&Roads::load(&roads)?, &poses, lanes, labels.as_ref())?);
         }
         Command::Evaluate { video, labels, model } => {
             let model = train::load(&model, &Device::flex())?;
