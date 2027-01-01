@@ -1,11 +1,11 @@
 # Status and next steps
 
-As of 31 December 2026, with seven drives for paint and five for signs.
+As of 1 January 2027, with seven drives to develop on, and an eighth only for testing.
 
 ## Works
 
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
-- **Paint and lanes:** paint F1 is 89.35 % on 41 test views. Since then training on washed-out views and a rule for roads without edge lines raised the share of frames with the right number of lanes from 63 to 68 % over all drives, and from 29 to 55 % on a motorway with three against the sun. [Details](docs/markings.md)
+- **Paint and lanes:** paint F1 is 89.35 % on 41 test views. Since then training on washed-out views and a rule for roads without edge lines raised the share of frames with the right number of lanes from 63 to 68 % over all drives, and from 29 to 55 % on a motorway with three against the sun. On [a new drive through a city](docs/markings.md#on-a-new-drive) it is just 37 %, and 85 % off by one at most. [Details](docs/markings.md)
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
 - The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
 - [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.
@@ -18,7 +18,8 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
 - [ ] Low sun: motorways with 4 or 5 lanes are still wrong nine times out of ten. Look at how far to the side faint lines are found
 - [ ] Lanes beyond a hatched area between the directions are missed, as in hairpins. Paint precision on the long drive fell to 75 %: guard rails, cracks and seams
-- [ ] A new drive only for testing. The rules for lanes were chosen on the first five drives, so their scores flatter
+- [ ] Streets with cycle lanes and no line in the middle count as one lane. Tell two by their width, 5 to 7 m, and develop that on drives 3, 6 and 7
+- [ ] Label signs, paint and surfaces of drive 8, to test the other networks there too
 - [ ] City streets, and motorways where a third lane begins or ends (46 %). In the city half of the frames show no lane at all
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
 - [ ] Teeth of speed bumps pass for zebra crossings, and double bars that slow drivers down for stop lines

@@ -135,6 +135,19 @@ Against the sun the dashes of a motorway can be overlooked over the whole length
 
 These are whole drives, and the rules were chosen on them, so expect less elsewhere. A right number may also hide two mistakes that cancel out.
 
+#### On a new drive
+
+Drive 8 is only for testing: 5 km through a city, recorded after the networks and rules above were finished. The first run, over the 225 frames on roads with a known number of lanes:
+
+| | Right | Off by one at most |
+| --- | --- | --- |
+| Before the changes for low sun and lone solid lines | 37 % | 78 % |
+| Now | **37 %** | **85 %** |
+
+So expect this in cities, and not the 68 % from above. The other drives are mostly motorway. About a fifth of the frames are on roads that drives 4 or 5 took as well. Without these it is the same 37 %. Frames in a car park at the end count as wrong, 11 at most.
+
+Half of the 68 frames on streets with cycle lanes have one lane instead of two: what is painted there are the edges of the cycle lanes, and often no line in the middle. Elsewhere turning lanes and the lanes beyond a central reservation are missed.
+
 What the rules in [lanes.rs](../src/lanes.rs) take for granted: traffic keeps to the right, the car is in a lane if there is a line beside it, and there is another lane beyond dashes that may be crossed. A long solid white line on the right is the edge of the road. A lane that really is beyond one, for buses say, becomes a `shoulder`.
 
 Motorways with 3 lanes on the long drive are mostly short parts where one begins or ends. Into the low sun the paint can hardly be told from the glare, and the network has to see more of it first.

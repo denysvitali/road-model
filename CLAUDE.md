@@ -10,6 +10,7 @@
 - Footage has one keyframe every 0.5–1 s (about 18 m). Don't rely on dense video.
 - GPS positions are up to 0.1 s old and headings 0.57 s. Use `track::Pose`, not raw telemetry.
 - `camera.rs` is calibrated for one car. Other footage needs its own constants.
+- `data/drive8` is only for testing: never train on it, and don't tune rules on it.
 - Score on road stretches that were never trained on, and don't tune on their failures. Every mapped object carries its position error.
 - Never write to OpenStreetMap, and never ask a map server about places of a drive: use regional extracts.
 - Before pushing: `mise exec -- cargo fmt --check && mise exec -- cargo clippy --all-targets -- -D warnings && mise exec -- cargo test`
