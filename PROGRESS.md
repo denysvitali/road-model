@@ -1,5 +1,24 @@
 # Progress
 
+## 1 January 2027 — Overlapping motorway lanes and short third-lane widenings
+
+Deduplicated overlapping lane centrelines within 1.8 m at motorway speeds (`>= 22 m/s`) and stopped the 600 m `FAR` window in [lane_count.rs](src/lane_count.rs) from lowering a local count, so short three-lane widenings are preserved instead of erased.
+
+| Exact lane counts | Before | After |
+| --- | ---: | ---: |
+| Drives 1–7 raw, 10,908 scored frames | 68.4% (7,461) | **69.0%** (7,522, +61) |
+| Drives 1–7 smoothed, 10,908 scored frames | 79.1% (8,624) | **79.5%** (8,667, +43) |
+| Drives 1–7 with `--image-dashes` | 81.3% (8,865) | **81.6%** (8,906, +41) |
+| Drives 1–7 with `--beyond-dashes` | 82.5% (8,995) | **82.9%** (9,042, +47) |
+| Drive 4, three-lane motorway (565 frames) | 68% | **79%** |
+| Reserved stretches, 370 frames | 70.3% (260) | 70.3% (260) |
+| Drive 8, 225 frames | 50.2% (113) | 50.2% (113) |
+| Drive 9, 229 frames | 81.7% (187) | 81.7% (187) |
+
+Also tested tracking `Paint::Hatch` in [lanes.rs](src/lanes.rs) for the drive 4 hairpins (797–845 s). Excluding hatched bands fixed the 801–804 s overcounts (3 → 2), but lines still drop out in the tight bends (807–813 s, 818–828 s) and inferring an oncoming lane beyond left hatching overcounted junction splits on drive 2 (358–382 s), so that experiment was not kept. Applying the 1.8 m lane merge below 22 m/s hurt narrow city streets on drive 8 (-44 frames), so it stays motorway-only.
+
+Default errors fell from 2,284 to **2,241** (85 missing predictions unchanged).
+
 ## 1 January 2027 — Faint motorway dashes
 
 [493dfda](https://github.com/denysvitali/road-model/commit/493dfda) added an optional matched filter that looks for pairs of dashes in the original video. It corrected 249 lane counts and lost eight previously correct ones on drives 1–7, a net gain of **241 frames**.

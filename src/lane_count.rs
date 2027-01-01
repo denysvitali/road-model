@@ -27,6 +27,8 @@ const FAST: f64 = 22.0;
 /// Frames and metres to either side, along the same stretch.
 const LOCAL: (usize, f64) = (12, 200.0);
 const FAR: (usize, f64) = (32, 600.0);
+/// Two lane centrelines closer than this overlap on the same lane, metres.
+const OVERLAP: f64 = 1.8;
 
 struct Path {
     line: Vec<(f64, f64)>,
@@ -106,7 +108,12 @@ pub fn estimate(json: &Value, poses: &[Pose], check: Check<'_>) -> Result<Vec<Es
         .iter()
         .zip(&driven)
         .map(|(pose, driven)| {
-            let seen = lanes.iter().filter(|lane| beside(lane, pose, *driven).is_some()).count();
+            let seen = if pose.telemetry.speed_mps >= FAST {
+                let mut xs: Vec<f64> = lanes.iter().filter_map(|lane| beside(lane, pose, *driven)).collect();
+                distinct_lanes(&mut xs)
+            } else {
+                lanes.iter().filter(|lane| beside(lane, pose, *driven).is_some()).count()
+            };
             Estimate { raw: seen, lanes: seen }
         })
         .collect();
@@ -167,10 +174,10 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], spans: &[Span
             // Of all integer medians, keep the one nearest the raw count.
             let median = frames[i].raw.clamp(votes[(votes.len() - 1) / 2], votes[votes.len() / 2]);
             let agree = votes.iter().filter(|&&v| v == median).count() * 3 >= votes.len() * 2;
-            if local || agree {
+            if local || (agree && median > frames[i].lanes) {
                 frames[i].lanes = median;
             }
-            if poses[i].telemetry.speed_mps < FAST || median >= 4 || agree {
+            if poses[i].telemetry.speed_mps < FAST || agree {
                 break;
             }
         }
@@ -181,6 +188,20 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], spans: &[Span
             frames[i].lanes = frames[i].lanes.max(least);
         }
     }
+}
+
+/// Count distinct lanes, merging overlapping duplicates closer than [`OVERLAP`].
+fn distinct_lanes(xs: &mut [f64]) -> usize {
+    xs.sort_by(f64::total_cmp);
+    let mut count = 0;
+    let mut last = f64::NEG_INFINITY;
+    for &x in xs.iter() {
+        if x - last >= OVERLAP {
+            count += 1;
+            last = x;
+        }
+    }
+    count
 }
 
 /// A distant divider may appear only briefly. Take the highest lower
@@ -369,10 +390,19 @@ mod tests {
     }
 
     #[test]
-    fn a_fourth_lane_can_come_and_go() {
-        let mut lanes = [3; 81];
-        lanes[32..49].fill(4);
-        assert_eq!(road(&lanes), lanes);
+    fn a_third_or_fourth_lane_can_come_and_go() {
+        for (base, wide) in [(2, 3), (3, 4)] {
+            let mut lanes = [base; 81];
+            lanes[32..49].fill(wide);
+            assert_eq!(road(&lanes), lanes);
+        }
+    }
+
+    #[test]
+    fn overlapping_lanes_count_once() {
+        assert_eq!(distinct_lanes(&mut [-1.16, -0.02, 3.69, 6.92]), 3);
+        assert_eq!(distinct_lanes(&mut [-2.42, -0.58]), 2);
+        assert_eq!(distinct_lanes(&mut []), 0);
     }
 
     #[test]
