@@ -104,7 +104,7 @@ The number of lanes beside the car, against `lanes` in OpenStreetMap, at every f
 mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson
 ```
 
-Before and after the current paint network and the [rule for a lone solid line](#a-lone-solid-line). Kinds of road with fewer than 100 frames in a drive are left out, except three:
+Before and after the current paint network and the rules for [a lone solid line](#a-lone-solid-line) and [cycle lanes](#between-cycle-lanes). Kinds of road with fewer than 100 frames in a drive are left out, except three:
 
 | | Frames | Right | Off by one at most |
 | --- | --- | --- | --- |
@@ -123,7 +123,9 @@ Before and after the current paint network and the [rule for a lone solid line](
 | First drive, into a low sun, motorway with 4 | 406 | 3 → 8 % | 20 → 24 % |
 | First drive, into a low sun, motorway with 5 | 145 | 8 → 7 % | 12 → 13 % |
 | First drive, ramp with 2 | 113 | 47 → 68 % | 93 → 94 % |
-| All seven drives, all roads | 10908 | 63.4 → 68.3 % | |
+| All seven drives, all roads | 10908 | 63.4 → 68.4 % | 90.3 % |
+
+The cycle lane rule left all seven drives unchanged, with 7,461 frames right and 9,847 off by one at most. The earlier 68.3 % comes from weighting the rounded percentages by frame count. The new totals count individual frames.
 
 Main roads on the long drive got worse. A third of the frames lost there are in hairpins where a hatched area divides the directions.
 
@@ -135,18 +137,33 @@ Against the sun the dashes of a motorway can be overlooked over the whole length
 
 These are whole drives, and the rules were chosen on them, so expect less elsewhere. A right number may also hide two mistakes that cancel out.
 
+#### Between cycle lanes
+
+Where the nearest lines on either side of the car stay 5 to 7 m apart for at least 20 m, split the road halfway **if at least one edge has short dashes**. Both lanes share an unpainted boundary. With just the usual guess of 3.25 m for the car's lane, a 6 m street already gave two unequal lanes, but a 5.2 m street left only 1.95 m for the other lane and it was dropped.
+
+Width alone is ambiguous. A one-lane ramp on drive 6 measured 5.0 to 5.2 m. On drive 1, into the sun, gaps between lines on the motorway were often about 7.4 m, sometimes under 7 m. On drive 7 a missed centre line left 5.9 m between the other lines for 34 m.
+
+The street with a red cycle strip on drive 7 has a painted centre line. Gaps in the edge paint measured just 0.5 to 0.75 m, small enough for the wear filter to close. So measure before that filter, with at least four complete dashes and four complete gaps. The median dash must be 0.5 to 2 m and the median gap at least 0.5 m and under 1.5 m.
+
+That alone cost two correct frames on a ramp on drive 1. Glare can break ordinary dashes into short pieces. If either side shows ordinary lane dashes after the wear filter, skip the split. Colour and OpenStreetMap play no part in the decision.
+
+I found no clear long example without a centre line on drives 3, 6 or 7. The tests in [lanes.rs](../src/lanes.rs) cover both widths on a bend. Where only one edge is seen the rule cannot help.
+
 #### On a new drive
 
-Drive 8 is only for testing: 5 km through a city, recorded after the networks and rules above were finished. The first run, over the 225 frames on roads with a known number of lanes:
+Drive 8 is only for testing. It covers 5 km through a city, with 225 frames on roads with a known number of lanes.
 
 | | Right | Off by one at most |
 | --- | --- | --- |
 | Before the changes for low sun and lone solid lines | 37 % | 79 % |
-| Now | **37 %** | **86 %** |
+| With low sun and lone solid lines | 37 % | 86 % |
+| With the cycle lane rule as well | **36 %** (81/225) | **86 %** (193/225) |
 
-So expect this in cities, and not the 68 % from above. The other drives are mostly motorway. About a fifth of the frames are on roads that drives 4 or 5 took as well. Without these it is the same 37 %. Frames in a car park at the end count as wrong, 11 at most.
+The cycle lane rule did worse here. It was fixed on drives 1 to 7 and run once on drive 8. The idea came from seeing the earlier results on drive 8, so any gain there would have been a little optimistic.
 
-Half of the 68 frames on streets with cycle lanes have one lane instead of two: what is painted there are the edges of the cycle lanes, and often no line in the middle. Elsewhere turning lanes and the lanes beyond a central reservation are missed.
+Before the rule, 34 of 68 frames on streets with cycle lanes showed one lane instead of two and 24 were right. Often only the edges of the cycle lanes are painted. Elsewhere turning lanes and lanes beyond a central reservation are missed.
+
+The first seven drives are mostly motorway. About a fifth of the scored frames on drive 8 are on roads that drives 4 or 5 took as well. Leaving those out gave the same 37 % before the cycle lane rule. Frames in a car park at the end count as wrong, 11 at most.
 
 What the rules in [lanes.rs](../src/lanes.rs) take for granted: traffic keeps to the right, the car is in a lane if there is a line beside it, and there is another lane beyond dashes that may be crossed. A long solid white line on the right is the edge of the road. A lane that really is beyond one, for buses say, becomes a `shoulder`.
 

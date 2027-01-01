@@ -86,6 +86,8 @@ const SAME: f64 = 0.55;
 const WORN: f64 = 0.75;
 /// Narrowest and widest lane, between the middles of its lines, metres.
 const LANE: (f64, f64) = (2.3, 4.8);
+/// Between cycle lanes, with no painted centre, metres.
+const TWO_LANES: std::ops::RangeInclusive<f64> = 5.0..=7.0;
 /// Usual lane, to guess where one without a second line ends, and how far off that may be, metres.
 const USUAL: f64 = 3.25;
 const GUESS: f64 = 1.0;
@@ -135,6 +137,8 @@ pub struct Line {
     /// Row of the strip it starts in, and metres to the right of the car's way from there on.
     first: usize,
     course: Vec<f64>,
+    /// Short dashes at the edge, before closing holes from wear.
+    short_dashes: bool,
 }
 
 impl Line {
@@ -154,6 +158,10 @@ impl Line {
     /// Whether it goes between lanes of the same direction.
     fn is_between_lanes(&self) -> bool {
         self.gap().is_some_and(|gap| LANE_GAP.contains(&gap))
+    }
+
+    fn can_cross(&self) -> bool {
+        self.gap().is_some_and(|gap| CROSSED.contains(&gap))
     }
 }
 
@@ -608,6 +616,8 @@ impl Strip {
                 }
             })
             .collect();
+        // Cycle lane dashes can have gaps of just 0.5 m. The wear filter closes them.
+        let raw = state.clone();
         fill(&mut state);
 
         let mut lines = Vec::new();
@@ -637,12 +647,14 @@ impl Strip {
                 length,
                 width,
                 double: width >= DOUBLE,
-                pattern: if score >= SOLID { Pattern::Solid } else { Pattern::Dashed(rhythm(part)) },
+                pattern: if score >= SOLID { Pattern::Solid } else { Pattern::Dashed(rhythm(part, 1)) },
                 yellow: blues.get(blues.len() / 2).is_some_and(|blue| f32::from(*blue) < 100.0 * YELLOW),
                 score,
                 time: self.path[first + (from + to) / 2].2,
                 first: first + from,
                 course,
+                short_dashes: rhythm(&raw[from..to], 4)
+                    .is_some_and(|(dash, gap)| (0.5..=2.0).contains(&dash) && (0.5..*CROSSED.start()).contains(&gap)),
             });
         }
         lines
@@ -669,17 +681,25 @@ impl Strip {
                 rows[line.first + row].push((*aside, i));
             }
         }
+        for row in &mut rows {
+            row.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         let centres = centres(&rows, lines);
+        let middles = unpainted_middles(&rows, lines);
         // Lanes that go on: first row, and left and right edge in each row.
         type Open = (usize, Vec<[Edge; 2]>);
         let (mut open, mut done): (Vec<Open>, Vec<Open>) = (Vec::new(), Vec::new());
         // Rows where the car is in the leftmost lane of several.
         let mut leftmost = Vec::new();
-        for (row, found) in rows.iter_mut().enumerate() {
-            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (row, found) in rows.iter().enumerate() {
             let mut edges: Vec<_> = found.iter().map(|&(aside, line)| Edge { aside, line: Some(line) }).collect();
             without_middles(&mut edges);
-            leftmost.push(add_unpainted(&mut edges, lines, &centres));
+            if let Some(aside) = middles[row] {
+                edges.insert(edges.partition_point(|e| e.aside < aside), Edge { aside, line: None });
+                leftmost.push(false);
+            } else {
+                leftmost.push(add_unpainted(&mut edges, lines, &centres));
+            }
             let mut here = Vec::new();
             for pair in edges.windows(2) {
                 let [left, right] = [pair[0], pair[1]];
@@ -770,6 +790,29 @@ impl Strip {
     }
 }
 
+/// A wide ramp or a missed motorway dash can leave just as much room. Require
+/// repeated short dashes on at least one side and a sustained gap across the car.
+fn unpainted_middles(rows: &[Vec<(f64, usize)>], lines: &[Line]) -> Vec<Option<f64>> {
+    let middle = |row: &Vec<(f64, usize)>| {
+        let i = row.partition_point(|e| e.0 < 0.0);
+        let (left, l) = *row.get(i.checked_sub(1)?)?;
+        let (right, r) = *row.get(i)?;
+        // Glare can break ordinary lane dashes into short pieces. Check both
+        // lines for the longer gaps that remain after filling in wear.
+        if !TWO_LANES.contains(&(right - left)) || lines[l].can_cross() || lines[r].can_cross() {
+            return None;
+        }
+        (lines[l].short_dashes || lines[r].short_dashes).then_some((left + right) / 2.0)
+    };
+    let mut middles: Vec<_> = rows.iter().map(middle).collect();
+    for stretch in middles.chunk_by_mut(|a, b| a.is_some() == b.is_some()) {
+        if (stretch.len() as f64) * STEP < SHORTEST_LANE {
+            stretch.fill(None);
+        }
+    }
+    middles
+}
+
 /// A line in the middle of a lane is an old one, or was painted for road works.
 fn without_middles(edges: &mut Vec<Edge>) {
     let mut i = 1;
@@ -807,7 +850,7 @@ fn add_unpainted(edges: &mut Vec<Edge>, lines: &[Line], centres: &[bool]) -> boo
         beside.min_by(|a, b| a.aside.abs().total_cmp(&b.aside.abs())).copied()
     };
     let (left, right) = (car(-1.0), car(1.0));
-    let crossed = |edge: Edge| edge.line.and_then(|line| lines[line].gap()).is_some_and(|gap| CROSSED.contains(&gap));
+    let crossed = |edge: Edge| edge.line.is_some_and(|line| lines[line].can_cross());
     let between_lanes = |edge: Edge| edge.line.is_some_and(|line| lines[line].is_between_lanes());
     let centre = |edge: Edge| edge.line.is_some_and(|line| centres[line]);
     let at_edge = left.and_then(|e| e.line).is_some_and(|line| lines[line].is_edge());
@@ -893,11 +936,14 @@ fn fill(state: &mut [Option<bool>]) {
 }
 
 /// Median length of dashes and gaps that can be seen from end to end.
-fn rhythm(state: &[Option<bool>]) -> Option<(f64, f64)> {
+fn rhythm(state: &[Option<bool>], least: usize) -> Option<(f64, f64)> {
     let runs: Vec<_> = state.chunk_by(|a, b| a == b).map(|run| (run[0], run.len() as f64 * STEP)).collect();
     let median = |what: bool| {
         let whole = runs.windows(3).filter(|w| w[1].0 == Some(what) && w[0].0 == Some(!what) && w[2].0 == Some(!what));
         let mut lengths: Vec<_> = whole.map(|w| w[1].1).collect();
+        if lengths.len() < least {
+            return None;
+        }
         lengths.sort_by(f64::total_cmp);
         lengths.get(lengths.len() / 2).copied()
     };
@@ -1016,6 +1062,48 @@ mod tests {
             .collect();
         let found = tilt(&paint, |[right, _]| Some((right, 0.0)));
         assert!((found.turn - lean.turn).abs() < 0.003 && (found.pitch - lean.pitch).abs() < 0.0008, "{found:?}");
+    }
+
+    #[test]
+    fn cycle_lanes_leave_the_middle_unpainted() {
+        // At 5.2 m the usual 3.25 m guess leaves too little room for a second lane.
+        for (width, gap) in [(6.0, 1.0), (5.2, 0.75)] {
+            let (_, mut lanes) = drive(|along, aside| {
+                let edge = (aside + width - 1.5).abs() < 0.08 || (aside - 1.5).abs() < 0.08;
+                edge && along.rem_euclid(1.0 + gap) < 1.0
+            });
+            lanes.sort_by_key(|lane| lane.place);
+            assert_eq!(lanes.len(), 2);
+            let [left, right] = [&lanes[0], &lanes[1]];
+            assert_eq!((left.place, right.place), (-1, 0));
+            assert!(left.right.is_none() && right.left.is_none());
+            assert!(left.left.is_some() && right.right.is_some());
+            assert!(lanes.iter().all(|l| !l.shoulder && (l.width - width / 2.0).abs() < 0.1 && l.length > 190.0));
+        }
+    }
+
+    #[test]
+    fn a_wide_ramp_or_a_missing_motorway_line_is_not_a_cycle_lane() {
+        for width in [4.0, 5.2] {
+            let (_, lanes) = drive(|_, aside| (aside - 1.8).abs() < 0.08 || (aside + width - 1.8).abs() < 0.08);
+            assert_eq!(lanes.len(), 1);
+        }
+        let (_, lanes) = drive(|along, aside| {
+            (aside - 1.9).abs() < 0.08 || (aside + 5.6).abs() < 0.08 && along.rem_euclid(12.0) < 4.5
+        });
+        assert_eq!(lanes.len(), 2);
+        let own = lanes.iter().find(|l| l.place == 0).unwrap();
+        assert!((own.width - USUAL).abs() < 0.1);
+    }
+
+    #[test]
+    fn short_pieces_opposite_lane_dashes_do_not_split_a_ramp() {
+        let (_, lanes) = drive(|along, aside| {
+            (aside + 3.4).abs() < 0.08 && along.rem_euclid(2.0) < 1.0
+                || (aside - 1.8).abs() < 0.08 && along.rem_euclid(7.5) < 3.0
+        });
+        assert_eq!(lanes.len(), 1);
+        assert_eq!(lanes[0].place, 0);
     }
 
     #[test]
