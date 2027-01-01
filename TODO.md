@@ -19,7 +19,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
 - [ ] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards, so [the new model isn't in use](docs/segmentation.md#new-labels-for-drives-6-and-7). Find out why on the development views, not the test ones.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
-- [ ] Check distant motorway dividers on fresh development footage. Even with `--beyond-dashes`, four and five lanes are only 15 and 9 % exact. [Boosting contrast](docs/markings.md#contrast-at-inference) hurt on the development stretch.
+- [ ] [Look for distant dividers in the original image](docs/lane-research.md) on fresh development roads. The paint grid cuts off the fourth boundary from an outside lane on a straight 3.75 m layout. [Boosting contrast](docs/markings.md#contrast-at-inference) hurt on the development stretch.
 - [ ] Check guard rails, cracks and seams on the long drive, where paint precision fell to 75 %.
 - [ ] Label signs, paint and surfaces of drive 8, to test the other networks there too
 - [ ] Improve city streets and short third lanes on motorways. On drive 4 those motorways score 46 % raw and 68 % smoothed.

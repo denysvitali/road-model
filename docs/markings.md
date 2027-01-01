@@ -205,6 +205,8 @@ Percentages by road are rounded. Smoothing can erase short changes. On drive 4 i
 
 Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,284 wrong including 85 missing predictions. The experiment got 1,913 wrong including 82 missing predictions. Across all positioned frames 307 lack a prediction by default and 304 with the experiment. The last two lines of `evaluate-lanes` report both totals.
 
+On 1,610 frames all three counts were wrong. Even picking the best of the three for each frame would give 85.2% exact. See [where the misses are and which lines fall outside the paint grid](lane-research.md).
+
 #### On a new drive
 
 Drive 8 is only for testing. It covers 5 km through a city, with 225 frames on roads with a known number of lanes.
