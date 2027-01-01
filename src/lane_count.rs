@@ -30,6 +30,9 @@ const FAR: (usize, f64) = (32, 600.0);
 /// Two lane centrelines closer than this overlap on the same lane, metres.
 const OVERLAP: f64 = 1.8;
 
+/// Minimum length of a motorway edge line used to bound the carriageway, metres.
+const EDGE: f64 = 100.0;
+
 struct Path {
     line: Vec<(f64, f64)>,
     /// Metres the car had driven at the middle of the lane, and half the length of the lane.
@@ -37,16 +40,34 @@ struct Path {
     half: f64,
 }
 
+struct LanePath {
+    path: Path,
+    half_width: f64,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Stripe {
+    Edge,
     Solid,
     Divider,
+    LongDivider,
     Other,
 }
 
 impl Stripe {
+    fn is_solid(self) -> bool {
+        matches!(self, Self::Edge | Self::Solid)
+    }
+
+    fn is_divider(self) -> bool {
+        matches!(self, Self::Divider | Self::LongDivider)
+    }
+
     fn from_properties(p: &Value) -> Self {
         if p["pattern"] == "solid" {
+            if p["colour"] != "yellow" && p["length_m"].as_f64().is_some_and(|l| l >= EDGE) {
+                return Self::Edge;
+            }
             return Self::Solid;
         }
         // A motorway dash repeats about every 12 to 18 m. In glare one
@@ -54,11 +75,11 @@ impl Stripe {
         // long pieces of a broken solid line.
         if p["pattern"] == "dashed"
             && let (Some(dash), Some(gap)) = (p["dash_m"].as_f64(), p["gap_m"].as_f64())
-            && (1.5..=6.0).contains(&dash)
+            && (1.5..=8.0).contains(&dash)
             && (5.0..=60.0).contains(&gap)
             && dash + gap >= 10.0
         {
-            return Self::Divider;
+            return if dash <= 6.0 { Self::Divider } else { Self::LongDivider };
         }
         Self::Other
     }
@@ -91,7 +112,11 @@ pub fn estimate(json: &Value, poses: &[Pose], check: Check<'_>) -> Result<Vec<Es
         .collect();
     let features = json["features"].as_array().context("not a GeoJSON feature collection")?;
     let lanes = features.iter().filter(|f| f["properties"]["kind"] == "lane");
-    let lanes = lanes.map(|f| read(f, poses, &driven).context("lane without line, time or length"));
+    let lanes = lanes.map(|f| {
+        let path = read(f, poses, &driven).context("lane without line, time or length")?;
+        let half_width = f["properties"]["width_m"].as_f64().unwrap_or(3.75) / 2.0;
+        Ok(LanePath { path, half_width })
+    });
     let lanes = lanes.collect::<Result<Vec<_>>>()?;
     let lines: Vec<_> = features
         .iter()
@@ -109,10 +134,15 @@ pub fn estimate(json: &Value, poses: &[Pose], check: Check<'_>) -> Result<Vec<Es
         .zip(&driven)
         .map(|(pose, driven)| {
             let seen = if pose.telemetry.speed_mps >= FAST {
-                let mut xs: Vec<f64> = lanes.iter().filter_map(|lane| beside(lane, pose, *driven)).collect();
-                distinct_lanes(&mut xs)
+                let stripes: Vec<_> =
+                    lines.iter().filter_map(|(line, stripe)| Some((beside(line, pose, *driven)?, *stripe))).collect();
+                let here: Vec<_> = lanes
+                    .iter()
+                    .filter_map(|lane| Some((beside(&lane.path, pose, *driven)?, lane.half_width)))
+                    .collect();
+                carriageway_lanes(&here, &stripes)
             } else {
-                lanes.iter().filter(|lane| beside(lane, pose, *driven).is_some()).count()
+                lanes.iter().filter(|lane| beside(&lane.path, pose, *driven).is_some()).count()
             };
             Estimate { raw: seen, lanes: seen }
         })
@@ -188,6 +218,25 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], spans: &[Span
             frames[i].lanes = frames[i].lanes.max(least);
         }
     }
+}
+
+/// Count distinct lanes within the local motorway carriageway, ignoring lanes beyond
+/// a long solid white edge that bounds a lane with a dashed divider on the inside.
+fn carriageway_lanes(here: &[(f64, f64)], stripes: &[(f64, Stripe)]) -> usize {
+    let has =
+        |at: f64, want: fn(Stripe) -> bool| stripes.iter().any(|&(sx, kind)| want(kind) && (sx - at).abs() <= 0.7);
+    let left_edge = here
+        .iter()
+        .filter(|&&(x, hw)| x <= 1.5 && has(x - hw, |s| s == Stripe::Edge) && has(x + hw, Stripe::is_divider))
+        .map(|&(x, hw)| x - hw)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let right_edge = here
+        .iter()
+        .filter(|&&(x, hw)| x >= -1.5 && has(x - hw, Stripe::is_divider) && has(x + hw, |s| s == Stripe::Edge))
+        .map(|&(x, hw)| x + hw)
+        .fold(f64::INFINITY, f64::min);
+    let mut xs: Vec<f64> = here.iter().map(|&(x, _)| x).filter(|&x| x >= left_edge && x <= right_edge).collect();
+    distinct_lanes(&mut xs)
 }
 
 /// Count distinct lanes, merging overlapping duplicates closer than [`OVERLAP`].
@@ -267,7 +316,7 @@ fn span(
     for &(l, left) in stripes.iter().filter(|(x, _)| *x < 0.0) {
         for &(r, right) in stripes.iter().filter(|(x, _)| *x > 0.0) {
             let Some(lanes) = fits(r - l) else { continue };
-            if left == Stripe::Solid && right == Stripe::Solid {
+            if left.is_solid() && right.is_solid() {
                 // A single lane between solids can be a ramp or just a
                 // restriction on changing lanes. Only veto extra lanes.
                 if lanes == 1 {
@@ -295,7 +344,7 @@ fn fits(width: f64) -> Option<usize> {
 
 /// A solid edge can leave too little room for a lane beyond the divider.
 fn room_beyond(x: f64, stripes: &[(f64, Stripe)]) -> bool {
-    !stripes.iter().any(|&(y, kind)| kind == Stripe::Solid && x.signum() == y.signum() && y.abs() < x.abs() + 2.0)
+    !stripes.iter().any(|&(y, kind)| kind.is_solid() && x.signum() == y.signum() && y.abs() < x.abs() + 2.0)
 }
 
 /// A divider beside the car means at least two lanes. Two dividers
@@ -403,6 +452,24 @@ mod tests {
         assert_eq!(distinct_lanes(&mut [-1.16, -0.02, 3.69, 6.92]), 3);
         assert_eq!(distinct_lanes(&mut [-2.42, -0.58]), 2);
         assert_eq!(distinct_lanes(&mut []), 0);
+    }
+
+    #[test]
+    fn carriageway_edges_exclude_oncoming_and_shoulder_lanes() {
+        use Stripe::{Divider, Edge, LongDivider, Solid};
+        // Two-lane motorway with an oncoming lane beyond the left solid white edge
+        // and a hard shoulder beyond the right solid white edge.
+        let lanes = [(-7.5, 1.9), (-3.75, 1.9), (0.0, 1.9), (3.75, 1.9)];
+        let stripes = [(-5.6, Edge), (-1.9, LongDivider), (1.9, Edge)];
+        assert_eq!(carriageway_lanes(&lanes, &stripes), 2);
+        // Roadworks solid yellow edge and solid interior lines must not clip interior lanes.
+        let work_lanes = [(0.0, 1.7), (3.4, 1.7), (6.8, 1.7)];
+        let work_stripes = [(-1.7, Solid), (1.7, Edge), (5.1, Edge)];
+        assert_eq!(carriageway_lanes(&work_lanes, &work_stripes), 3);
+        // Auxiliary lane beyond a dashed divider on the right is kept.
+        let aux_lanes = [(-3.75, 1.9), (0.0, 1.9), (3.75, 1.9)];
+        let aux_stripes = [(-5.6, Edge), (-1.9, Divider), (1.9, Divider), (5.6, Edge)];
+        assert_eq!(carriageway_lanes(&aux_lanes, &aux_stripes), 3);
     }
 
     #[test]

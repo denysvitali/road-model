@@ -5,7 +5,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 ## Works
 
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
-- Paint F1 is 89.35 % on 41 test views. [Counts from nearby frames](docs/markings.md#counts-from-nearby-frames) raise exact matches from 69.0 to 79.5 % on drives 1–7. [`--image-dashes`](docs/markings.md#dashes-in-the-original-image) reaches 81.6 % and ties the default on reserved stretches. On [drive 9](docs/markings.md#on-a-new-drive) the estimate got 81.7 %, below the 89.1 % for always guessing two.
+- Paint F1 is 89.35 % on 41 test views. [Counts from nearby frames](docs/markings.md#counts-from-nearby-frames) raise exact matches from 70.7 to 79.6 % on drives 1–7. [`--image-dashes`](docs/markings.md#dashes-in-the-original-image) reaches 81.8 % and ties the default on reserved stretches. On [drive 9](docs/markings.md#on-a-new-drive) the estimate got 81.7 %, below the 89.1 % for always guessing two.
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
 - The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
 - [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.
@@ -14,7 +14,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 ## Next
 
 - [ ] **Next: lanes beyond a hatched area between directions and in tight bends.** On drive 4 at 797–845 s, excluding hatched bands fixed the 801–804 s overcounts, but the car's left line drops out in the tight hairpins (807–813 s and 818–828 s) and inferring beyond left hatching overcounted junction splits on drive 2 (358–382 s).
-- [ ] Separate ramps and junctions before smoothing lane counts. For 99.9 % exact, at most 10 of 10,908 frames can be wrong. Currently 2,241 are wrong. Another 500 positioned frames lack a usable reference.
+- [ ] Separate ramps and junctions before smoothing lane counts. For 99.9 % exact, at most 10 of 10,908 frames can be wrong. Currently 2,223 are wrong. Another 500 positioned frames lack a usable reference.
 - [ ] Find fresh development footage of streets with cycle lanes and no centre line. The [rule for short dashes](docs/markings.md#between-cycle-lanes) helped on synthetic roads only. Leave drive 8 for testing.
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
 - [ ] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards, so [the new model isn't in use](docs/segmentation.md#new-labels-for-drives-6-and-7). Find out why on the development views, not the test ones (note: the three dev views in `data/drive6/segments/test` contain no bollards or parking).
@@ -22,7 +22,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 - [ ] Test [independent sightings and occlusion](docs/lane-research.md#3-track-which-observations-support-each-line) on fresh motorway footage. The image check helps with the first two dividers. At the third, nearby asphalt scored as highly as paint. Five-lane counts are still only 9 % exact on drive 1.
 - [ ] Check guard rails, cracks and seams on the long drive, where paint precision fell to 75 %.
 - [ ] Label signs, paint and surfaces of drive 8, to test the other networks there too
-- [ ] Improve city streets and short third lanes on motorways. On drive 4 those motorways now score 51 % raw and 79 % smoothed (up from 46 % and 68 %).
+- [ ] Improve city streets and short third lanes on motorways. On drive 4 those motorways now score 57 % raw and 78 % smoothed (up from 46 % and 68 %).
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
 - [ ] Teeth of speed bumps pass for zebra crossings, and double bars that slow drivers down for stop lines
 - [ ] `compare --signs`: leave out signs with a distance plate below, and [finds that are no signs](docs/osm.md)

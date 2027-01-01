@@ -1,5 +1,22 @@
 # Progress
 
+## 1 January 2027 — Motorway carriageway edge bounds
+
+Bounded raw motorway lane counts (`>= 22 m/s`) in [lane_count.rs](src/lane_count.rs) by local carriageway edge lanes: a lane with a long (100 m+) solid white marking on the outside and a dashed divider (1.5–8 m dashes, matching [lanes.rs](src/lanes.rs)) on the inside excludes oncoming carriageways across the median and hard shoulders outside the carriageway edge. Kept `--beyond-dashes` on the tighter 1.5–6 m divider filter so 6–8 m dividers do not trigger false wide counts on two-lane motorways.
+
+| Exact lane counts | Before | After |
+| --- | ---: | ---: |
+| Drives 1–7 raw, 10,908 scored frames | 69.0% (7,522) | **70.7%** (7,716, +194) |
+| Drives 1–7 smoothed, 10,908 scored frames | 79.5% (8,667) | **79.6%** (8,685, +18) |
+| Drives 1–7 with `--image-dashes` | 81.6% (8,906) | **81.8%** (8,924, +18) |
+| Drives 1–7 with `--beyond-dashes` | 82.9% (9,042) | **83.1%** (9,060, +18) |
+| Drive 4, two-lane motorway (2,383 frames) | 81% raw / 93% sm | **87% raw / 94% sm** |
+| Reserved stretches, 370 frames | 70.3% (260) | 70.3% (260) |
+| Drive 8, 225 frames | 50.2% (113) | 50.2% (113) |
+| Drive 9, 229 frames | 81.7% (187) | 81.7% (187) |
+
+Default errors fell from 2,241 to **2,223** (85 missing predictions unchanged).
+
 ## 1 January 2027 — Overlapping motorway lanes and short third-lane widenings
 
 Deduplicated overlapping lane centrelines within 1.8 m at motorway speeds (`>= 22 m/s`) and stopped the 600 m `FAR` window in [lane_count.rs](src/lane_count.rs) from lowering a local count, so short three-lane widenings are preserved instead of erased.
