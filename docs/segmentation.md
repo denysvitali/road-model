@@ -14,11 +14,12 @@ mise exec -- cargo run --release -- evaluate-segment data/segment.model
 mise exec -- cargo run --release -- evaluate-segment data/segment.model --train
 ```
 
-Run from the repository root. The first evaluation scores the public crossing, village road and motorway. The second measures fit on the nine public training images. Drives 1 and 3 have public annotations. To score those, place the corresponding videos in `data/driveN/video.mp4` and run the commands below. Scoring drive 7 also requires private test annotations.
+Run from the repository root. The first evaluation scores the public crossing, village road and motorway. The second measures fit on the nine public training images. Drives 1, 3 and 7 have public annotations as well. To score those, place the corresponding videos in `data/driveN/video.mp4` and run the commands below.
 
 ```sh
 mise exec -- cargo run --release -- evaluate-segment data/segment.model --drive data/drive1 --include-video
 mise exec -- cargo run --release -- evaluate-segment data/segment.model --drive data/drive3 --include-video
+mise exec -- cargo run --release -- evaluate-segment data/segment.model --drive data/drive7 --include-video
 ```
 
 ## Results
@@ -42,7 +43,7 @@ Try **Photo / predicted** on the [crossing](https://denysvitali.github.io/road-m
 
 ### New labels for drives 6 and 7
 
-The private annotations for drives 6 and 7 behind the numbers above are lost, so those rows can't be reproduced. We drew new ones: 11 training views and three development views of drive 6, and five test views of drive 7. The test views are spaced evenly along the drive, at least 150 m from any training view and from drive 6, and were chosen before looking at predictions. Six more public training views of drives 2 and 4 show parking, sidewalks and parked cars.
+The private annotations for drives 6 and 7 behind the numbers above are lost, so those rows can't be reproduced. We drew new ones, now public: 11 [training views](../data/drive6/segments/extra) and three [development views](../data/drive6/segments/test) of drive 6, and five [test views](../data/drive7/segments/test) of drive 7. The test views are spaced evenly along the drive, at least 150 m from any training view and from drive 6, and were chosen before looking at predictions. Six more public training views of drives 2 and 4 show parking, sidewalks and parked cars.
 
 A model trained on these 57 frames, with a fine-tuned encoder, was the better of two on the development views. We scored it once on the test sets and **did not publish it**, because mean IoU fell and signs and bollards got worse:
 
@@ -88,9 +89,9 @@ Each cell shows the previous model followed by the current one. FP means the mod
 
 Each mask is a manually annotated SVG named by milliseconds. The new masks use a half-size drawing grid, with approximate outlines and repeated shapes for cars and posts. Draw from back to front, cover every pixel, and use opaque palette fills. The last shape at a pixel wins. The rasterizer disables antialiasing to keep the class colours distinct. A smaller viewBox is fine with a 1280 × 960 viewport.
 
-- Training uses [nine public JPEGs and masks](../data/drive2/segments/train) plus the annotations for 19 private frames of [drive 2](../data/drive2/segments/extra), 18 of [drive 4](../data/drive4/segments/extra) and 11 of drive 6. The published model used 18, 13 and 11, the last from the lost set. The footage and the annotations for drives 6 and 7 stay private.
+- Training uses [nine public JPEGs and masks](../data/drive2/segments/train) plus the annotations for 19 private frames of [drive 2](../data/drive2/segments/extra), 18 of [drive 4](../data/drive4/segments/extra) and 11 of drive 6. The published model used 18, 13 and 11, the last from the lost set. The footage stays private.
 - The original test set contains [three public frames](../data/drive2/segments/test). The extra tests use [three frames of drive 1](../data/drive1/segments/test), [four of drive 3](../data/drive3/segments/test) and five of drive 7. None of these three drives supplied training data for segmentation. The loader checks a 15-second margin around each drive’s test timestamps and the reserved stretches in its `labels.json`.
-- Three separate development views from drive 6 help compare checkpoints. The published model used four others, now lost. They are excluded from training and all reported test results.
+- Three separate development views in the `test` folder of drive 6 help compare checkpoints. Don't report them as test results. The published model used four others, now lost. They are excluded from training and all reported test results.
 
 Shadows on the road count as road. White and yellow markings share one class. Curbs, sidewalks, walls and guardrails have separate labels. Boundaries of foliage, fences, distant objects and very narrow poles are approximate. There is no pedestrian class.
 

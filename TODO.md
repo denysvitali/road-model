@@ -28,7 +28,7 @@ As of 31 December 2026, with seven drives for paint and five for signs.
 
 1. `mise install`, then run the checks at the end of [CLAUDE.md](CLAUDE.md). They need no footage.
 2. To use the models on a video, run `detect` and `markings` as in the [README](README.md).
-3. To train or score, put each video at `data/driveN/video.mp4`. The videos are not in the repo, so ask the owner. Only the labels of drives 1–5 are public.
+3. To train or score, put each video at `data/driveN/video.mp4`. The videos are not in the repo, so ask the owner. The labels are public.
 4. Review views as described for [signs](docs/training.md) and [paint](docs/markings.md), never within 15 s of a test stretch.
 5. Go on from the current model, into a new file. It takes about an hour, so run one training job at a time within the 3 GB memory budget.
 

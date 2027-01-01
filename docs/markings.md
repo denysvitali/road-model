@@ -29,7 +29,7 @@ When a new drive repeats an earlier test route, keep that part out of training t
 
 ### Current paint model
 
-We fine-tuned the previous model on drives 1, 3, 5, 6 and 7, using it as teacher on unreviewed views. Drives 6 and 7 added 31 reviewed views. The run took 99 steps in three minutes after preparation, with `--learning-rate 0.00015`. The two new drives and their labels stay private.
+We fine-tuned the previous model on drives 1, 3, 5, 6 and 7, using it as teacher on unreviewed views. Drives 6 and 7 added 31 reviewed views. The run took 99 steps in three minutes after preparation, with `--learning-rate 0.00015`. The labels of the two new drives were never published and are lost.
 
 We kept two stretches of drive 6 for testing, and excluded the part of drive 7 that revisits an earlier test route. The ten new views test lines only. We pooled the counts of painted and labelled places, then took the harmonic mean of precision and recall (F1).
 

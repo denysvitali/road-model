@@ -12,19 +12,19 @@
 !/data/segment.model
 !/data/depth.model
 !/data/dino.safetensors
-# Only drives 1–5 have public labels. They hold pixels and times, no places.
-!/data/drive[1-5]/
-/data/drive[1-5]/*
-!/data/drive[1-5]/labels.json
-!/data/drive[1-5]/reviewed.json
-!/data/drive[1-5]/boxes.json
-!/data/drive[1-5]/paint.json
-!/data/drive[1-5]/paint-reviewed.json
+# Labels are public. They hold pixels and times, no places.
+!/data/drive[1-7]/
+/data/drive[1-7]/*
+!/data/drive[1-7]/labels.json
+!/data/drive[1-7]/reviewed.json
+!/data/drive[1-7]/boxes.json
+!/data/drive[1-7]/paint.json
+!/data/drive[1-7]/paint-reviewed.json
 # So are some pictures of the second, checked by eye, without faces or plates.
 !/data/drive2/pictures/
 !/data/drive2/signs/
 # Only pixel annotations, including those without a public JPEG.
-!/data/drive[1-5]/segments/
-/data/drive[1-5]/segments/**
-!/data/drive[1-5]/segments/*/
-!/data/drive[1-5]/segments/*/*.svg
+!/data/drive[1-7]/segments/
+/data/drive[1-7]/segments/**
+!/data/drive[1-7]/segments/*/
+!/data/drive[1-7]/segments/*/*.svg
