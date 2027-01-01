@@ -174,23 +174,25 @@ Add `--beyond-dashes` to either command above to try this. At the same speed, a 
 - Skip frames with a line within 0.8 m of the car's centre for this check. Use a lone divider up to 2.7 m away and pairs up to 6.5 m either side. A solid line on the same side must leave at least 2 m beyond the divider.
 - Before taking the median, raise the count only if at least two frames within 32 frames, 600 m and 20 s support that many lanes. A narrower pair of solid edges anywhere in that window vetoes the increase, including a single lane between solids.
 
-Both versions of the [estimator](../src/lane_count.rs) take the median of visible counts up to 12 frames and 200 m either side. They need at least three votes. At 22 m/s or faster, if fewer than two thirds agree and the median is below four, look up to 32 frames and 600 m either side. Use the wider vote only with two thirds agreement. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
+All versions of the [estimator](../src/lane_count.rs) take the median of visible counts up to 12 frames and 200 m either side. They need at least three votes. At 22 m/s or faster, if fewer than two thirds agree and the median is below four, look up to 32 frames and 600 m either side. Use the wider vote only with two thirds agreement. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
 
-| Frames | Raw exact | Smoothed exact | With `--beyond-dashes` | Off by at most one, smoothed → experimental |
-| --- | --- | --- | --- | --- |
-| Drives 1–7, all 10,908 | 68.4 % | 79.1 % | 82.5 % | 93.1 → 96.8 % |
-| Of those, 370 on reserved stretches | 63.8 % | **70.3 %** | 63.0 % | 94.6 → 96.8 % |
-| Drive 1, motorway with 2 | 44 % | 53 % | 87 % | 99 → 100 % |
-| Drive 1, motorway with 3 | 55 % | 69 % | 86 % | 93 → 100 % |
-| Drive 1, motorway with 4 | 8 % | 7 % | 15 % | 24 → 82 % |
-| Drive 1, motorway with 5 | 7 % | 9 % | 9 % | 12 → 78 % |
-| Drive 2, motorway with 3 | 85 % | 95 % | 95 % | 100 → 100 % |
-| Drive 4, motorway with 2 | 81 % | 94 % | 94 % | 100 → 100 % |
-| Drive 4, motorway with 3 | 46 % | 68 % | 68 % | 100 → 100 % |
-| Drive 5, main road with 2 | 76 % | 90 % | 90 % | 100 → 100 % |
-| Drive 7, main road with 2 | 82 % | 94 % | 94 % | 100 → 100 % |
+The last column follows the order of the three estimates, starting with the default.
 
-**Why the dash check stays opt-in.** The seven drives include roads used to develop the rule. On the reserved stretches exact matches fell from 260 to 233 of 370, even though the number within one rose from 350 to 358. These stretches were set aside for signs and paint. Lane references come from OpenStreetMap.
+| Frames | Raw exact | Smoothed exact | `--beyond-dashes` exact | [`--image-dashes`](#dashes-in-the-original-image) exact | Within one, default / beyond / image |
+| --- | --- | --- | --- | --- | --- |
+| Drives 1–7, all 10,908 | 68.4 % | 79.1 % | 82.5 % | 81.3 % | 93.1 / 96.8 / 94.9 % |
+| Of those, 370 on reserved stretches | 63.8 % | **70.3 %** | 63.0 % | **70.3 %** | 94.6 / 96.8 / 94.6 % |
+| Drive 1, motorway with 2 | 44 % | 53 % | 87 % | 71 % | 99 / 100 / 99 % |
+| Drive 1, motorway with 3 | 55 % | 69 % | 86 % | 82 % | 93 / 100 / 100 % |
+| Drive 1, motorway with 4 | 8 % | 7 % | 15 % | 8 % | 24 / 82 / 44 % |
+| Drive 1, motorway with 5 | 7 % | 9 % | 9 % | 9 % | 12 / 78 / 38 % |
+| Drive 2, motorway with 3 | 85 % | 95 % | 95 % | 95 % | 100 / 100 / 100 % |
+| Drive 4, motorway with 2 | 81 % | 94 % | 94 % | 94 % | 100 / 100 / 100 % |
+| Drive 4, motorway with 3 | 46 % | 68 % | 68 % | 68 % | 100 / 100 / 100 % |
+| Drive 5, main road with 2 | 76 % | 90 % | 90 % | 90 % | 100 / 100 / 100 % |
+| Drive 7, main road with 2 | 82 % | 94 % | 94 % | 94 % | 100 / 100 / 100 % |
+
+**Why the checks stay opt-in.** The seven drives include roads used to develop the rules. On the reserved stretches `--beyond-dashes` fell from 260 to 233 exact matches out of 370, even though the number within one rose from 350 to 358. The image check tied the default on both measures and needs another video pass. These stretches were set aside for signs and paint. Lane references come from OpenStreetMap.
 
 To reproduce the reserved score, pass the drive's `labels.json` to `evaluate-lanes`. The route and predictions still use the whole drive. Only the score is restricted to the listed time intervals, including the start and excluding the end.
 
@@ -203,9 +205,36 @@ Across the full drives the width check raised exact matches from 8,305 to 8,624.
 
 Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right with the raw counts. On drive 6 the width check lost two of the 27 frames on three-lane motorways (56 to 48 % right).
 
-Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,284 wrong including 85 missing predictions. The experiment got 1,913 wrong including 82 missing predictions. Across all positioned frames 307 lack a prediction by default and 304 with the experiment. The last two lines of `evaluate-lanes` report both totals.
+Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,284 wrong including 85 missing predictions. The image check got 2,043 wrong including 85 missing. With `--beyond-dashes` 1,913 were wrong including 82 missing. Across all positioned frames 307 lack a prediction by default or with the image check and 304 with `--beyond-dashes`. The last two lines of `evaluate-lanes` report both totals.
 
-On 1,610 frames all three counts were wrong. Even picking the best of the three for each frame would give 85.2% exact. See [where the misses are and which lines fall outside the paint grid](lane-research.md).
+On 1,586 frames all four counts were wrong. Even picking the best of the four for each frame would give 85.5 % exact. See [where the misses are and which lines fall outside the paint grid](lane-research.md).
+
+#### Dashes in the original image
+
+Use `--image-dashes` with the usual whole-drive markings. Choose one dash check per run. The [matched filter](../src/lane_count/dashes.rs) changes only the estimated count. It leaves the paint model, raw counts and geometry alone.
+
+```sh
+mise exec -- cargo run --release -- track drive.mp4 track.geojson --markings markings.geojson --image-dashes
+mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson --smooth --image-dashes
+```
+
+At 22 m/s or faster, search along rays from the vanishing point for the first two dividers on each side. At each image column compare the stripe with the road on both sides. Average the differences over half-metre sections from 7 to 55 m ahead. Score two 3 m pieces 12 m apart by the weaker of the two, subtracting 1.5 times the contrast in the middle 5 m of the gap. Skip incomplete patterns. The score must exceed 3 on a 0–255 scale and beat the best continuous line nearby.
+
+Dividers in the same image must fit 3.75 m lanes within 0.55 m. A solid edge must leave at least 2 m beyond each divider. To infer more than two lanes, at least one divider must agree with a fitted dashed line. After smoothing, raise the count only if three keyframes in the local window support it and no narrower pair of solid lines contradicts it.
+
+We tried the filter on drive 1 at 300–450, 700–850 and 1,140–1,415 s, drive 2 at 1,200–1,600 s and drive 4 at 2,250–2,450 s. For a check on false matches, search within 30 cm of each fitted line, then repeat 1.4 m away, towards the middle of a lane. These are proxy targets from the existing detector. A long line contributes at several poses.
+
+| Distance from car's path | Matched at fitted divider | Matched at shifted position | Solid line mistaken for dashes |
+| --- | ---: | ---: | ---: |
+| 1 to under 3.75 m | 1,160 / 1,353 | 53 / 1,353 | 11 / 1,175 |
+| 3.75 to under 7.5 m | 272 / 469 | 38 / 469 | 10 / 720 |
+| 7.5 to 10 m | 0 / 35 | 3 / 35 | 5 / 134 |
+
+At the third divider the shifted positions did as well or better. We therefore stopped at the second. The [far edge outside the grid](lane-research.md#what-the-camera-can-see) is still unresolved.
+
+Of 664 changed counts, 249 became exact and eight stopped being exact. That takes the total from 8,624 to 8,865. Drive 1 gained 221 net and drive 2 gained 20. On the five-lane motorway 121 counts changed but none became exact. Outside the selected development intervals, exact matches rose from 7,365 to 7,521 of 9,254. Those frames share drives, fitted lines and smoothing windows with development frames, so this is no independent test.
+
+With three drives running in parallel, `evaluate-lanes --smooth --image-dashes` took 43, 87 and 65 seconds on drives 1, 2 and 4 respectively. The largest sampled resident memory per process was about 362 MiB.
 
 #### On a new drive
 
@@ -217,6 +246,7 @@ Drive 8 is only for testing. It covers 5 km through a city, with 225 frames on r
 | With low sun and lone solid lines | 37 % | 86 % |
 | With the cycle lane rule as well | 36 % (81/225) | 86 % (193/225) |
 | Same geometry, counts from nearby frames before the width check | **50.2 %** (113/225) | **94.7 %** (213/225) |
+| With the width check and `--image-dashes` | **50.2 %** (113/225) | **94.7 %** (213/225) |
 
 The cycle lane rule did worse here. The idea came from seeing the earlier results on drive 8, so any gain there would have been a little optimistic. The separate smoothing step gained 32 correct frames overall. Each change was fixed on drives 1 to 7 before scoring once on drive 8.
 
@@ -224,7 +254,7 @@ Before the rule, 34 of 68 frames on streets with cycle lanes showed one lane ins
 
 The first seven drives are mostly motorway. About a fifth of the scored frames on drive 8 are on roads that drives 4 or 5 took as well. Leaving those out gave the same 37 % before the cycle lane rule. Frames in a car park at the end count as wrong, 11 at most.
 
-**Drive 9** had 229 scored frames out of 288 positioned. The raw count was right on 169 (73.8 %) and the estimate on 187 (81.7 %). All 229 estimates were within one. The car stayed below 22 m/s, so the motorway checks made no difference. Two lanes alone would have been right on 204 frames (89.1 %). The estimate still struggles with changes in the number of lanes.
+**Drive 9** had 229 scored frames out of 288 positioned. The raw count was right on 169 (73.8 %) and the estimate on 187 (81.7 %) both with and without `--image-dashes`. All 229 estimates were within one. The car stayed below 22 m/s, so the motorway checks made no difference. Two lanes alone would have been right on 204 frames (89.1 %). The estimate still struggles with changes in the number of lanes.
 
 What the rules in [lanes.rs](../src/lanes.rs) take for granted: traffic keeps to the right, the car is in a lane if there is a line beside it, and there is another lane beyond dashes that may be crossed. A long solid white line on the right is the edge of the road. A lane that really is beyond one, for buses say, becomes a `shoulder`.
 

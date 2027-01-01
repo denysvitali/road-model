@@ -92,6 +92,7 @@ impl fmt::Display for Counts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lane_count::Check;
     use crate::track::LocalFrame;
     use serde_json::{Value, json};
 
@@ -143,7 +144,7 @@ mod tests {
             lane("shoulder", 7.0, [-5.0, 155.0], 7.5),
             lane("lane", 40.0, [-5.0, 155.0], 7.5),
         ] });
-        let estimates = crate::lane_count::estimate(&found, &poses, false).unwrap();
+        let estimates = crate::lane_count::estimate(&found, &poses, Check::None).unwrap();
         let counts = count(&roads, &poses, estimates.iter().map(|e| e.raw), None).unwrap();
         // Nothing is known about the second road.
         let expected = Count { frames: 20, right: 6, close: 16, none: 4 };
@@ -164,7 +165,7 @@ mod tests {
             lane("lane", 0.0, [-5.0,195.0],9.5),
             edge(-9.375, "solid"), edge(1.875,"solid"), edge(5.625,"solid"),
         ]});
-        let estimate = |poses: &[Pose]| crate::lane_count::estimate(&found, poses, false).unwrap();
+        let estimate = |poses: &[Pose]| crate::lane_count::estimate(&found, poses, Check::None).unwrap();
         assert_eq!(estimate(&poses)[5].lanes, 1);
         for pose in &mut poses {
             pose.telemetry.speed_mps = 30.0;
@@ -172,7 +173,7 @@ mod tests {
         assert!(estimate(&poses).iter().all(|e| e.raw == 1 && e.lanes == 3));
         let mut dashed = found;
         dashed["features"][2]["properties"]["pattern"] = json!("dashed");
-        let estimates = crate::lane_count::estimate(&dashed, &poses, false).unwrap();
+        let estimates = crate::lane_count::estimate(&dashed, &poses, Check::None).unwrap();
         assert!(estimates.iter().all(|e| e.lanes == 4));
     }
 
@@ -199,12 +200,12 @@ mod tests {
             stripe(1.875, 95.0, Some((4.5, 7.5))),
             stripe(5.625, 95.0, Some((3.0, 21.0))),
         ]});
-        let counts = |poses: &[Pose]| crate::lane_count::estimate(&found, poses, true).unwrap();
+        let counts = |poses: &[Pose]| crate::lane_count::estimate(&found, poses, Check::BeyondDashes).unwrap();
         assert!(counts(&poses).iter().all(|e| e.lanes == 1));
         for pose in &mut poses {
             pose.telemetry.speed_mps = 25.0;
         }
-        let usual = crate::lane_count::estimate(&found, &poses, false).unwrap();
+        let usual = crate::lane_count::estimate(&found, &poses, Check::None).unwrap();
         assert!(usual.iter().all(|e| e.lanes == 1));
         let estimates = counts(&poses);
         assert!(estimates.iter().all(|e| e.raw == 1));
@@ -225,7 +226,7 @@ mod tests {
         let count = |lines: Vec<Value>| {
             let mut features = vec![lane("lane", 0.0, [-5.0, 395.0], 7.8)];
             features.extend(lines);
-            crate::lane_count::estimate(&json!({ "features": features }), &poses, true).unwrap()[8].lanes
+            crate::lane_count::estimate(&json!({ "features": features }), &poses, Check::BeyondDashes).unwrap()[8].lanes
         };
         let dash = Some((4.5, 7.5));
         assert_eq!(count(vec![stripe(-1.875, 45.0, dash), stripe(1.875, 245.0, dash)]), 2);
@@ -242,7 +243,7 @@ mod tests {
             pose.time += 10.0;
         }
         let found = json!({"features": [lane("lane", 0.0, [-5.0, 35.0], 1.5)]});
-        let estimates = crate::lane_count::estimate(&found, &poses, false).unwrap();
+        let estimates = crate::lane_count::estimate(&found, &poses, Check::None).unwrap();
         let track = crate::geojson::track(&poses, Some(&estimates));
         let points: Vec<_> = track["features"]
             .as_array()
@@ -268,7 +269,7 @@ mod tests {
             lane("lane", 0.0, whole, 19.5), lane("lane", -3.5, whole, 19.5),
             lane("lane", 0.0, whole, 59.5), lane("lane", 3.5, whole, 59.5),
         ] });
-        let estimates = crate::lane_count::estimate(&found, &poses, false).unwrap();
+        let estimates = crate::lane_count::estimate(&found, &poses, Check::None).unwrap();
         let counts = count(&roads, &poses, estimates.iter().map(|e| e.raw), None).unwrap();
         let Count { frames, right, .. } = counts.roads[&("primary".to_owned(), 2)];
         // Only where the car turns are both times near.

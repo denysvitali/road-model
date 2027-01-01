@@ -1,10 +1,21 @@
-//! Count lanes beside the car from the geometry of a whole drive.
+//! Count lanes beside the car from a whole drive's geometry and optionally its images.
 
 use anyhow::{Context, Result};
 use serde_json::Value;
 
 use crate::compare::{distance, seen_from};
 use crate::track::Pose;
+
+mod dashes;
+
+#[derive(Clone, Copy)]
+pub enum Check<'a> {
+    None,
+    /// Infer lanes beyond dashes from the fitted markings alone.
+    BeyondDashes,
+    /// Look for the repeating pattern in keyframes from this video.
+    Image(&'a std::path::Path),
+}
 
 /// Lanes are looked for this far to either side of the car, metres.
 const ASIDE: f64 = 15.0;
@@ -66,7 +77,7 @@ pub struct Estimate {
     pub lanes: usize,
 }
 
-pub fn estimate(json: &Value, poses: &[Pose], beyond_dashes: bool) -> Result<Vec<Estimate>> {
+pub fn estimate(json: &Value, poses: &[Pose], check: Check<'_>) -> Result<Vec<Estimate>> {
     let driven: Vec<f64> = poses
         .iter()
         .scan(None, |last: &mut Option<((f64, f64), f64)>, pose| {
@@ -99,13 +110,28 @@ pub fn estimate(json: &Value, poses: &[Pose], beyond_dashes: bool) -> Result<Vec
             Estimate { raw: seen, lanes: seen }
         })
         .collect();
+    let sights = match check {
+        Check::Image(video) => dashes::read(video, poses)?,
+        _ => Vec::new(),
+    };
+    let spans: Vec<_> = frames
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            span(&lines, &poses[i], driven[i], f.raw, |stripes| match check {
+                Check::None => 0,
+                Check::BeyondDashes => beyond_dashes(stripes),
+                Check::Image(_) => sights[i].lanes(stripes),
+            })
+        })
+        .collect();
     // Stay on one continuous stretch, even if the car returns to the same spot.
     let mut start = 0;
     for run in poses
         .chunk_by(|a, b| b.time - a.time < 4.0 && distance((a.latitude, a.longitude), (b.latitude, b.longitude)) < 60.0)
     {
         let end = start + run.len();
-        smooth(&mut frames[start..end], &driven[start..end], run, &lines, beyond_dashes);
+        smooth(&mut frames[start..end], &driven[start..end], run, &spans[start..end], check);
         start = end;
     }
     Ok(frames)
@@ -114,19 +140,17 @@ pub fn estimate(json: &Value, poses: &[Pose], beyond_dashes: bool) -> Result<Vec
 /// A median ignores brief misses. On a fast road look farther when the
 /// nearby frames disagree, unless they show a widening. Distant lanes
 /// at the edge of the picture are easily lost.
-fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], lines: &[(Path, Stripe)], beyond_dashes: bool) {
+fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], spans: &[Span], check: Check<'_>) {
     let nearby = |i: usize, (neighbours, reach): (usize, f64)| {
         let start = i.saturating_sub(neighbours);
         let end = (i + neighbours + 1).min(poses.len());
         (start..end)
             .filter(move |&j| (poses[i].time - poses[j].time).abs() <= 20.0 && (driven[i] - driven[j]).abs() <= reach)
     };
-    let spans: Vec<_> =
-        frames.iter().enumerate().map(|(i, f)| span(lines, &poses[i], driven[i], f.raw, beyond_dashes)).collect();
     for (i, frame) in frames.iter_mut().enumerate() {
         frame.lanes = spans[i].lanes;
-        if beyond_dashes && poses[i].telemetry.speed_mps >= FAST {
-            let least = repeated(nearby(i, FAR).map(|j| &spans[j]));
+        if matches!(check, Check::BeyondDashes) && poses[i].telemetry.speed_mps >= FAST {
+            let least = repeated::<2>(nearby(i, FAR).map(|j| &spans[j]));
             frame.lanes = frame.lanes.max(least);
         }
     }
@@ -150,22 +174,30 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], lines: &[(Pat
                 break;
             }
         }
+        // Only apply an image-based lower bound locally, after smoothing,
+        // so a distant median cannot carry these votes onto a ramp.
+        if matches!(check, Check::Image(_)) && poses[i].telemetry.speed_mps >= FAST {
+            let least = repeated::<3>(nearby(i, LOCAL).map(|j| &spans[j]));
+            frames[i].lanes = frames[i].lanes.max(least);
+        }
     }
 }
 
 /// A distant divider may appear only briefly. Take the highest lower
-/// bound supported by two frames, unless a pair of edges contradicts it.
-fn repeated<'a>(spans: impl Iterator<Item = &'a Span>) -> usize {
-    let (mut highest, mut second) = (0, 0);
+/// bound supported by N frames, unless a pair of edges contradicts it.
+fn repeated<'a, const N: usize>(spans: impl Iterator<Item = &'a Span>) -> usize {
+    let mut highest = [0; N];
     let mut limit = usize::MAX;
     for span in spans {
         if let Some(edges) = span.edges {
             limit = limit.min(edges);
         }
-        second = second.max(highest.min(span.divided));
-        highest = highest.max(span.divided);
+        if span.divided > highest[0] {
+            highest[0] = span.divided;
+            highest.sort_unstable();
+        }
     }
-    if second <= limit { second } else { 0 }
+    if highest[0] <= limit { highest[0] } else { 0 }
 }
 
 fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Path> {
@@ -186,7 +218,13 @@ fn read(feature: &Value, poses: &[Pose], driven: &[f64]) -> Option<Path> {
 
 /// On a fast road, an unseen dash can break up a row of lanes. Use the
 /// distance between lines across the car when it fits whole motorway lanes.
-fn span(lines: &[(Path, Stripe)], pose: &Pose, driven: f64, seen: usize, use_dashes: bool) -> Span {
+fn span(
+    lines: &[(Path, Stripe)],
+    pose: &Pose,
+    driven: f64,
+    seen: usize,
+    divided: impl FnOnce(&[(f64, Stripe)]) -> usize,
+) -> Span {
     if pose.telemetry.speed_mps < FAST {
         return Span { lanes: seen, ..Default::default() };
     }
@@ -225,13 +263,18 @@ fn span(lines: &[(Path, Stripe)], pose: &Pose, driven: f64, seen: usize, use_das
     Span {
         lanes: between_edges.unwrap_or(least),
         edges: if narrow { Some(1) } else { between_edges },
-        divided: if use_dashes && !crossing { beyond_dashes(&stripes) } else { 0 },
+        divided: if crossing { 0 } else { divided(&stripes) },
     }
 }
 
 fn fits(width: f64) -> Option<usize> {
     let lanes = (width / 3.75).round();
     (lanes >= 1.0 && (3.4..=4.05).contains(&(width / lanes))).then_some(lanes as usize)
+}
+
+/// A solid edge can leave too little room for a lane beyond the divider.
+fn room_beyond(x: f64, stripes: &[(f64, Stripe)]) -> bool {
+    !stripes.iter().any(|&(y, kind)| kind == Stripe::Solid && x.signum() == y.signum() && y.abs() < x.abs() + 2.0)
 }
 
 /// A divider beside the car means at least two lanes. Two dividers
@@ -246,8 +289,7 @@ fn beyond_dashes(stripes: &[(f64, Stripe)]) -> usize {
         if stripe != Stripe::Divider || x.abs() > 6.5 {
             continue;
         }
-        if stripes.iter().any(|&(y, kind)| kind == Stripe::Solid && x.signum() == y.signum() && y.abs() < x.abs() + 2.0)
-        {
+        if !room_beyond(x, stripes) {
             continue;
         }
         if x.abs() <= 2.7 {
@@ -286,10 +328,9 @@ mod tests {
     use super::*;
     use crate::telemetry::Telemetry;
 
-    fn road(counts: &[usize]) -> Vec<usize> {
-        let mut frames: Vec<_> = counts.iter().map(|&raw| Estimate { raw, lanes: raw }).collect();
-        let driven: Vec<_> = (0..counts.len()).map(|i| i as f64 * 20.0).collect();
-        let poses: Vec<_> = driven
+    fn drive(frames: usize, step: f64) -> (Vec<f64>, Vec<Pose>) {
+        let driven: Vec<_> = (0..frames).map(|i| i as f64 * step).collect();
+        let poses = driven
             .iter()
             .map(|d| Pose {
                 time: d / 30.0,
@@ -300,7 +341,14 @@ mod tests {
                 telemetry: Telemetry { speed_mps: 30.0, ..Default::default() },
             })
             .collect();
-        smooth(&mut frames, &driven, &poses, &[], false);
+        (driven, poses)
+    }
+
+    fn road(counts: &[usize]) -> Vec<usize> {
+        let mut frames: Vec<_> = counts.iter().map(|&raw| Estimate { raw, lanes: raw }).collect();
+        let (driven, poses) = drive(counts.len(), 20.0);
+        let spans: Vec<_> = counts.iter().map(|&lanes| Span { lanes, ..Default::default() }).collect();
+        smooth(&mut frames, &driven, &poses, &spans, Check::None);
         frames.into_iter().map(|frame| frame.lanes).collect()
     }
 
@@ -345,10 +393,33 @@ mod tests {
     fn require_two_sightings_and_respect_narrower_edges() {
         let count = |divided, edges| Span { lanes: 1, divided, edges };
         let mut spans = [count(0, None), count(4, None), count(0, None)];
-        assert_eq!(repeated(spans.iter()), 0);
+        assert_eq!(repeated::<2>(spans.iter()), 0);
         spans[2].divided = 3;
-        assert_eq!(repeated(spans.iter()), 3);
+        assert_eq!(repeated::<2>(spans.iter()), 3);
         spans[0].edges = Some(2);
-        assert_eq!(repeated(spans.iter()), 0);
+        assert_eq!(repeated::<2>(spans.iter()), 0);
+    }
+
+    #[test]
+    fn image_votes_stay_local_and_out_of_the_median() {
+        let (driven, mut poses) = drive(30, 25.0);
+        poses[9].telemetry.speed_mps = 18.0;
+        let mut spans: Vec<_> = poses.iter().map(|_| Span { lanes: 2, ..Default::default() }).collect();
+        let counts = |spans: &[Span]| {
+            let mut frames: Vec<_> = poses.iter().map(|_| Estimate { raw: 2, lanes: 2 }).collect();
+            smooth(&mut frames, &driven, &poses, spans, Check::Image(std::path::Path::new("unused")));
+            frames.into_iter().map(|f| f.lanes).collect::<Vec<_>>()
+        };
+        spans[10].divided = 4;
+        spans[11].divided = 4;
+        assert_eq!(counts(&spans), [2; 30]);
+        spans[12].divided = 3;
+        let got = counts(&spans);
+        assert_eq!(got[9], 2);
+        assert_eq!(got[10], 3);
+        assert_eq!(got[18], 3);
+        assert_eq!(got[19], 2);
+        spans[16].edges = Some(2);
+        assert_eq!(counts(&spans)[10], 2);
     }
 }

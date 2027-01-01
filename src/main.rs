@@ -147,6 +147,9 @@ enum Command {
         /// Experimental. Infer extra motorway lanes beyond repeated dashes.
         #[arg(long, requires = "markings")]
         beyond_dashes: bool,
+        /// Experimental. Check for pairs of motorway dashes in the video.
+        #[arg(long, conflicts_with = "beyond_dashes", requires = "markings")]
+        image_dashes: bool,
     },
     /// Save video frames as JPEG, named by their time in milliseconds.
     Frames {
@@ -299,6 +302,9 @@ enum Command {
         /// Experimental. Infer extra motorway lanes beyond repeated dashes.
         #[arg(long, requires = "smooth")]
         beyond_dashes: bool,
+        /// Experimental. Check for pairs of motorway dashes in the video.
+        #[arg(long, conflicts_with = "beyond_dashes", requires = "smooth")]
+        image_dashes: bool,
         /// Score only the reserved stretches in this drive's labels.json.
         #[arg(long)]
         labels: Option<PathBuf>,
@@ -338,9 +344,13 @@ fn main() -> Result<()> {
             scene.select_depth();
             std::fs::write(output, serde_json::to_vec(&scene)?)?;
         }
-        Command::Track { video, output, markings, beyond_dashes } => {
+        Command::Track { video, output, markings, beyond_dashes, image_dashes } => {
             let poses = video::read_track(&video)?;
-            let counts = markings.map(|path| lane_count::estimate(&read(&path)?, &poses, beyond_dashes)).transpose()?;
+            let counts = markings
+                .map(|path| {
+                    lane_count::estimate(&read(&path)?, &poses, lane_check(&video, beyond_dashes, image_dashes))
+                })
+                .transpose()?;
             write(&output, &geojson::track(&poses, counts.as_deref()))?;
             println!("{} frames with a position", poses.len());
         }
@@ -503,9 +513,10 @@ fn main() -> Result<()> {
             let reader = Reader::load(&model, &Device::flex())?;
             paint_test::evaluate(&video, &PaintLabels::read(&labels)?, &reader, draw.as_deref())?;
         }
-        Command::EvaluateLanes { video, roads, markings, smooth, beyond_dashes, labels } => {
+        Command::EvaluateLanes { video, roads, markings, smooth, beyond_dashes, image_dashes, labels } => {
             let poses = video::read_track(&video)?;
-            let estimates = lane_count::estimate(&read(&markings)?, &poses, beyond_dashes)?;
+            let estimates =
+                lane_count::estimate(&read(&markings)?, &poses, lane_check(&video, beyond_dashes, image_dashes))?;
             let labels = labels.as_deref().map(Labels::read).transpose()?;
             let lanes = estimates.iter().map(|e| if smooth { e.lanes } else { e.raw });
             println!("{}", lane_test::count(&Roads::load(&roads)?, &poses, lanes, labels.as_ref())?);
@@ -525,4 +536,14 @@ fn read(path: &Path) -> Result<Value> {
 
 fn write(path: &Path, json: &Value) -> Result<()> {
     std::fs::write(path, json.to_string()).with_context(|| format!("write {}", path.display()))
+}
+
+fn lane_check(video: &Path, beyond_dashes: bool, image_dashes: bool) -> lane_count::Check<'_> {
+    if image_dashes {
+        lane_count::Check::Image(video)
+    } else if beyond_dashes {
+        lane_count::Check::BeyondDashes
+    } else {
+        lane_count::Check::None
+    }
 }

@@ -1,10 +1,10 @@
 # Where exact lane counts go wrong
 
-**First experiment.** Look for distant dividers in narrow strips of the original image. A dash can be less than a pixel thick and still run for 50 pixels. Check that its signal repeats at the right distances along the road. Keep the current paint model fixed.
+**First experiment completed.** [Matching pairs of dashes in the original image](markings.md#dashes-in-the-original-image) corrected 249 counts and lost eight on drives 1–7 with the paint model fixed. Of those corrections, 24 were frames that all three earlier outputs missed. Even a perfect choice among all four would give 9,322 of 10,908 exact (85.5 %).
 
-This note separates measurements at [dc9cd33](https://github.com/denysvitali/road-model/tree/dc9cd33) from experiments to try. None of the proposed changes has a measured accuracy gain yet.
+The comparison below uses the three outputs at [dc9cd33](https://github.com/denysvitali/road-model/tree/dc9cd33). Experiments 1 and 2 led to the image check. We tried a fixed 12 m period. Estimating it from nearby paint and the remaining experiments are still open.
 
-## How far can we get by choosing among today's outputs?
+## How far could we get by choosing among the first three outputs?
 
 On drives 1–7 the default gets **8,624 of 10,908** reference frames right. Its 2,284 errors include 1,670 low counts, 529 high counts and 85 missing predictions. At 99.9% exact we could afford **10 errors**. Another 500 positioned frames have no usable reference, so we can't certify an all-frame score.
 
@@ -21,7 +21,7 @@ We matched the raw, default and optional `--beyond-dashes` predictions for the s
 
 On the 560 wide motorway frames that all three missed, each output was too low or absent. Even solving that entire road group would leave 1,050 frames where none of the three works. Across all groups they agree on the same wrong answer 1,005 times, including 82 where all are missing.
 
-To reproduce, use the same whole-drive markings for both calls to [`lane_count::estimate`](../src/lane_count.rs), with `beyond_dashes` false and true. Join by pose index before the reference filter in [`lane_test::count`](../src/lane_test.rs). For each eligible pose, check whether `[default.raw, default.lanes, experimental.lanes].contains(&mapped)`. Count each pose once. The three separate totals must match [`evaluate-lanes`](markings.md#counts-from-nearby-frames) at 7,461, 8,624 and 8,995. We used saved per-frame reference rows matched by drive and time, checked every raw value, and matched all three totals for each drive.
+To reproduce, use the same whole-drive markings for both calls to [`lane_count::estimate`](../src/lane_count.rs), with `Check::None` and `Check::BeyondDashes`. Join by pose index before the reference filter in [`lane_test::count`](../src/lane_test.rs). For each eligible pose, check whether `[default.raw, default.lanes, experimental.lanes].contains(&mapped)`. Count each pose once. The three separate totals must match [`evaluate-lanes`](markings.md#counts-from-nearby-frames) at 7,461, 8,624 and 8,995. We used saved per-frame reference rows matched by drive and time, checked every raw value, and matched all three totals for each drive. To include the later image check, add the estimate with `Check::Image(video)` to the choices.
 
 ## What the camera can see
 

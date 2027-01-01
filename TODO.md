@@ -5,7 +5,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 ## Works
 
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
-- Paint F1 is 89.35 % on 41 test views. [Counts from nearby frames](docs/markings.md#counts-from-nearby-frames) raise exact matches from 68.4 to 79.1 % on drives 1–7. The optional `--beyond-dashes` gained 371 frames overall but lost 27 on reserved stretches. On [drive 9](docs/markings.md#on-a-new-drive) the estimate got 81.7 %, below the 89.1 % for always guessing two.
+- Paint F1 is 89.35 % on 41 test views. [Counts from nearby frames](docs/markings.md#counts-from-nearby-frames) raise exact matches from 68.4 to 79.1 % on drives 1–7. [`--image-dashes`](docs/markings.md#dashes-in-the-original-image) reaches 81.3 % and ties the default on reserved stretches. On [drive 9](docs/markings.md#on-a-new-drive) the estimate got 81.7 %, below the 89.1 % for always guessing two.
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
 - The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
 - [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.
@@ -19,7 +19,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
 - [ ] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards, so [the new model isn't in use](docs/segmentation.md#new-labels-for-drives-6-and-7). Find out why on the development views, not the test ones.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
-- [ ] [Look for distant dividers in the original image](docs/lane-research.md) on fresh development roads. The paint grid cuts off the fourth boundary from an outside lane on a straight 3.75 m layout. [Boosting contrast](docs/markings.md#contrast-at-inference) hurt on the development stretch.
+- [ ] Test [independent sightings and occlusion](docs/lane-research.md#3-track-which-observations-support-each-line) on fresh motorway footage. The image check helps with the first two dividers. At the third, nearby asphalt scored as highly as paint. Five-lane counts are still only 9 % exact on drive 1.
 - [ ] Check guard rails, cracks and seams on the long drive, where paint precision fell to 75 %.
 - [ ] Label signs, paint and surfaces of drive 8, to test the other networks there too
 - [ ] Improve city streets and short third lanes on motorways. On drive 4 those motorways score 46 % raw and 68 % smoothed.
