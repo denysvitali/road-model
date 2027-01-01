@@ -104,28 +104,34 @@ The number of lanes beside the car, against `lanes` in OpenStreetMap, at every f
 mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson
 ```
 
-The previous and the current paint network, with the same rules. Kinds of road with fewer than 100 frames in a drive are left out, except three:
+Before and after the current paint network and the [rule for a lone solid line](#a-lone-solid-line). Kinds of road with fewer than 100 frames in a drive are left out, except three:
 
 | | Frames | Right | Off by one at most |
 | --- | --- | --- | --- |
 | Second drive, motorway with 3 | 3826 | 82 → 85 % | 97 → 99 % |
-| Second drive, main road with 2 | 332 | 60 → 67 % | 85 → 93 % |
+| Second drive, main road with 2 | 332 | 60 → 65 % | 85 → 93 % |
 | Long drive, motorway with 2 | 2383 | 82 → 81 % | 99 → 99 % |
 | Long drive, motorway with 3 | 565 | 37 → 46 % | 96 → 96 % |
-| Long drive, main road with 2 | 310 | 83 → 73 % | 97 → 98 % |
+| Long drive, main road with 2 | 310 | 83 → 74 % | 97 → 98 % |
 | Night, main road with 2 | 157 | 72 → 76 % | 97 → 97 % |
-| Night, small road with 2 | 45 | 64 → 38 % | 98 → 98 % |
-| Drive 7, main road with 2 | 154 | 70 → 79 % | 98 → 99 % |
-| Drive 7, small road with 2 | 44 | 61 → 34 % | 93 → 95 % |
+| Night, small road with 2 | 45 | 64 → 89 % | 98 → 98 % |
+| Drive 7, main road with 2 | 154 | 70 → 82 % | 98 → 99 % |
+| Drive 7, small road with 2 | 44 | 61 → 57 % | 93 → 95 % |
 | City, main road with 2 | 44 | 27 → 23 % | 32 → 45 % |
-| First drive, into a low sun, motorway with 2 | 332 | 36 → 48 % | 70 → 80 % |
+| First drive, into a low sun, motorway with 2 | 332 | 36 → 44 % | 70 → 80 % |
 | First drive, into a low sun, motorway with 3 | 1120 | 29 → 55 % | 75 → 87 % |
 | First drive, into a low sun, motorway with 4 | 406 | 3 → 8 % | 20 → 24 % |
 | First drive, into a low sun, motorway with 5 | 145 | 8 → 7 % | 12 → 13 % |
-| First drive, ramp with 2 | 113 | 47 → 57 % | 93 → 93 % |
-| All seven drives, all roads | 10908 | 63.4 → 68.0 % | |
+| First drive, ramp with 2 | 113 | 47 → 68 % | 93 → 94 % |
+| All seven drives, all roads | 10908 | 63.4 → 68.3 % | |
 
-Small roads got worse, and so did main roads on the long drive.
+Main roads on the long drive got worse. A third of the frames lost there are in hairpins where a hatched area divides the directions.
+
+#### A lone solid line
+
+Small roads often have a single line in the middle and none at the edges. A solid line of at least 100 m to the left of the car is taken for the middle if there is an edge line or dashes between lanes to the right over less than a tenth of it. Then there is another lane beyond. With the network alone the share on small roads was 38 and 34 %, and 68.0 % over all.
+
+Against the sun the dashes of a motorway can be overlooked over the whole length. Then the rule adds a lane beyond the barrier, as it does for 16 frames of the first drive.
 
 These are whole drives, and the rules were chosen on them, so expect less elsewhere. A right number may also hide two mistakes that cancel out.
 

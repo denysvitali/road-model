@@ -108,6 +108,9 @@ const EDGE: f64 = 100.0;
 const SHORTEST_LANE: f64 = 20.0;
 /// A lane that comes back within this was hidden, by a lorry say, and has not ended, metres.
 const HIDDEN: f64 = 100.0;
+/// A solid line to the left of the car is the middle of the road if there are others to the right over
+/// less than this share of it. At the edge of a motorway there are always dashes or an edge.
+const ALONE: f64 = 0.1;
 type Point = [f64; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,6 +141,19 @@ impl Line {
     /// Whether it is at the edge of the road. Yellow ones go between the lanes of road works.
     fn is_edge(&self) -> bool {
         self.pattern == Pattern::Solid && !self.yellow && self.length >= EDGE
+    }
+
+    /// Gap between its dashes, if it isn't a broken solid line.
+    fn gap(&self) -> Option<f64> {
+        match self.pattern {
+            Pattern::Dashed(Some((dash, gap))) if dash <= LONGEST_DASH => Some(gap),
+            _ => None,
+        }
+    }
+
+    /// Whether it goes between lanes of the same direction.
+    fn is_between_lanes(&self) -> bool {
+        self.gap().is_some_and(|gap| LANE_GAP.contains(&gap))
     }
 }
 
@@ -653,6 +669,7 @@ impl Strip {
                 rows[line.first + row].push((*aside, i));
             }
         }
+        let centres = centres(&rows, lines);
         // Lanes that go on: first row, and left and right edge in each row.
         type Open = (usize, Vec<[Edge; 2]>);
         let (mut open, mut done): (Vec<Open>, Vec<Open>) = (Vec::new(), Vec::new());
@@ -662,7 +679,7 @@ impl Strip {
             found.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut edges: Vec<_> = found.iter().map(|&(aside, line)| Edge { aside, line: Some(line) }).collect();
             without_middles(&mut edges);
-            leftmost.push(add_unpainted(&mut edges, lines));
+            leftmost.push(add_unpainted(&mut edges, lines, &centres));
             let mut here = Vec::new();
             for pair in edges.windows(2) {
                 let [left, right] = [pair[0], pair[1]];
@@ -766,20 +783,33 @@ fn without_middles(edges: &mut Vec<Edge>) {
     }
 }
 
+/// Which solid lines are in the middle of a road without lines at its edges, as small ones are. Takes
+/// metres to the right and line, in each row.
+fn centres(rows: &[Vec<(f64, usize)>], lines: &[Line]) -> Vec<bool> {
+    // Rows with the line beside the car, and those with a clear one to the right as well.
+    let mut counts = vec![(0, 0); lines.len()];
+    for row in rows {
+        let right = row.iter().any(|&(aside, i)| aside > 0.0 && (lines[i].is_edge() || lines[i].is_between_lanes()));
+        for &(_, i) in row.iter().filter(|(aside, _)| (BESIDE_CAR.0..=BESIDE_CAR.1).contains(&-aside)) {
+            counts[i].0 += 1;
+            counts[i].1 += usize::from(right);
+        }
+    }
+    let alone = |(rows, right): (usize, usize)| rows as f64 * STEP >= EDGE && (right as f64) < ALONE * rows as f64;
+    lines.iter().zip(counts).map(|(line, count)| line.is_edge() && alone(count)).collect()
+}
+
 /// Lanes may have a line on one side only: the one the car is in, and one beyond the outermost
-/// dashes, as those are there to be crossed. Returns if the car is in the leftmost lane of several.
-fn add_unpainted(edges: &mut Vec<Edge>, lines: &[Line]) -> bool {
+/// dashes, as those are there to be crossed, or beyond the middle of the road. Returns if the car is in the leftmost lane of several.
+fn add_unpainted(edges: &mut Vec<Edge>, lines: &[Line], centres: &[bool]) -> bool {
     let car = |side: f64| {
         let beside = edges.iter().filter(|e| (BESIDE_CAR.0..=BESIDE_CAR.1).contains(&(e.aside * side)));
         beside.min_by(|a, b| a.aside.abs().total_cmp(&b.aside.abs())).copied()
     };
     let (left, right) = (car(-1.0), car(1.0));
-    let gap = |edge: Edge| match lines[edge.line?].pattern {
-        Pattern::Dashed(Some((dash, gap))) if dash <= LONGEST_DASH => Some(gap),
-        _ => None,
-    };
-    let crossed = |edge: Edge| gap(edge).is_some_and(|gap| CROSSED.contains(&gap));
-    let between_lanes = |edge: Edge| gap(edge).is_some_and(|gap| LANE_GAP.contains(&gap));
+    let crossed = |edge: Edge| edge.line.and_then(|line| lines[line].gap()).is_some_and(|gap| CROSSED.contains(&gap));
+    let between_lanes = |edge: Edge| edge.line.is_some_and(|line| lines[line].is_between_lanes());
+    let centre = |edge: Edge| edge.line.is_some_and(|line| centres[line]);
     let at_edge = left.and_then(|e| e.line).is_some_and(|line| lines[line].is_edge());
     let width = left.zip(right).map(|(l, r)| r.aside - l.aside).filter(|w| (LANE.0..=LANE.1).contains(w));
     let width = width.unwrap_or(USUAL);
@@ -793,7 +823,7 @@ fn add_unpainted(edges: &mut Vec<Edge>, lines: &[Line]) -> bool {
     }
     if let (Some(first), Some(left)) = (edges.first(), left)
         && first.aside == left.aside
-        && crossed(left)
+        && (crossed(left) || centre(left))
     {
         more.push(first.aside - width);
     }
@@ -1009,6 +1039,22 @@ mod tests {
         lanes.sort_by_key(|lane| lane.place);
         let sides: Vec<_> = lanes.iter().map(|lane| (lane.place, lane.left.is_some(), lane.right.is_some())).collect();
         assert_eq!(sides, [(-1, false, true), (0, true, false)]);
+    }
+
+    #[test]
+    fn a_lone_solid_line_is_the_middle_of_the_road() {
+        let places = |right: &dyn Fn(f64, f64) -> bool| {
+            let (_, lanes) = drive(|along, aside| (aside + 1.6).abs() < 0.08 || right(along, aside));
+            let mut places: Vec<_> = lanes.iter().filter(|lane| !lane.shoulder).map(|lane| lane.place).collect();
+            places.sort_unstable();
+            places
+        };
+        assert_eq!(places(&|_, _| false), [-1, 0]);
+        // A bit of a kerb to the right makes no difference.
+        assert_eq!(places(&|along, aside| (aside - 1.9).abs() < 0.08 && (60.0..75.0).contains(&along)), [-1, 0]);
+        // Lanes of a motorway, or a ramp.
+        assert_eq!(places(&|along, aside| (aside - 1.9).abs() < 0.08 && along.rem_euclid(12.0) < 4.0), [0, 1]);
+        assert_eq!(places(&|_, aside| (aside - 1.9).abs() < 0.08), [0]);
     }
 
     #[test]
