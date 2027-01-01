@@ -13,12 +13,15 @@ As of 1 January 2027, with seven drives to develop on, and an eighth only for te
 
 ## Next
 
+- [ ] **Next: streets with cycle lanes.** Only the edges of the cycle lanes are painted there, often with no line in the middle, so two lanes count as one or none. A lane may be 4.8 m wide at most (`LANE` in [lanes.rs](src/lanes.rs)).
+  - Take 5 to 7 m between two lines beside the car, with no line between, for two lanes. Check first how wide such roads are in drives 3, 6 and 7, and that ramps, hidden dashes and motorways against the sun don't match.
+  - Add a synthetic test for both cases, then compare `evaluate-lanes` on drives 1 to 7 before and after. Nothing may get worse on motorways.
+  - Then run drive 8 once. To beat: 37 % right, 86 % off by one at most. The idea came from that drive, so a gain there flatters a little.
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
 - [ ] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards, so [the new model isn't in use](docs/segmentation.md#new-labels-for-drives-6-and-7). Find out why on the development views, not the test ones.
 - [ ] Improve distant signs, bollards and thin poles on fresh training stretches. The compact feature cache holds up to 72 views.
 - [ ] Low sun: motorways with 4 or 5 lanes are still wrong nine times out of ten. Look at how far to the side faint lines are found
 - [ ] Lanes beyond a hatched area between the directions are missed, as in hairpins. Paint precision on the long drive fell to 75 %: guard rails, cracks and seams
-- [ ] Streets with cycle lanes and no line in the middle count as one lane. Tell two by their width, 5 to 7 m, and develop that on drives 3, 6 and 7
 - [ ] Label signs, paint and surfaces of drive 8, to test the other networks there too
 - [ ] City streets, and motorways where a third lane begins or ends (46 %). In the city half of the frames show no lane at all
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
