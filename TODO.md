@@ -5,7 +5,7 @@ As of 1 January 2027, with seven drives to develop on, and an eighth only for te
 ## Works
 
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
-- **Paint and lanes:** paint F1 is 89.35 % on 41 test views. Since then training on washed-out views and a rule for roads without edge lines raised the share of frames with the right number of lanes from 63 to 68 % over all drives, and from 29 to 55 % on a motorway with three against the sun. On [a new drive through a city](docs/markings.md#on-a-new-drive) it is just 37 %, and 85 % off by one at most. [Details](docs/markings.md)
+- **Paint and lanes:** paint F1 is 89.35 % on 41 test views. Since then training on washed-out views and a rule for roads without edge lines raised the share of frames with the right number of lanes from 63 to 68 % over all drives, and from 29 to 55 % on a motorway with three against the sun. On [a new drive through a city](docs/markings.md#on-a-new-drive) it is just 37 %, and 86 % off by one at most. [Details](docs/markings.md)
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
 - The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
 - [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.

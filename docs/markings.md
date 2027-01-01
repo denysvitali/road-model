@@ -141,8 +141,8 @@ Drive 8 is only for testing: 5 km through a city, recorded after the networks an
 
 | | Right | Off by one at most |
 | --- | --- | --- |
-| Before the changes for low sun and lone solid lines | 37 % | 78 % |
-| Now | **37 %** | **85 %** |
+| Before the changes for low sun and lone solid lines | 37 % | 79 % |
+| Now | **37 %** | **86 %** |
 
 So expect this in cities, and not the 68 % from above. The other drives are mostly motorway. About a fifth of the frames are on roads that drives 4 or 5 took as well. Without these it is the same 37 %. Frames in a car park at the end count as wrong, 11 at most.
 
