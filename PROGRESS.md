@@ -1,5 +1,9 @@
 # Progress
 
+## 2 January 2027 — Require a near divider in `--beyond-dashes`
+
+In [lane_count.rs](src/lane_count.rs), required at least one divider within 2.7 m of the car before `beyond_dashes()` pairs distant stripes up to 6.5 m away (matching `lane_count/dashes.rs`). This removed 37 false 5-lane overcounts on a two-lane motorway stretch of drive 1, lifting `--beyond-dashes` from 9,063 to **9,100 (83.4%, +37)** exact and **10,566 (96.9%, +37)** within one (drive 1 two-lane motorway `77% → 89%` exact, `89% → 100%` within one; errors `1,845 → 1,808`) with zero regressions on reserved stretches (`234/370`), drive 8 (`113/225`), or drive 9 (`187/229`).
+
 ## 2 January 2027 — Synthetic speed-bump teeth & slowing bars in `roadwork.rs`, and paint hard-negative experiment
 
 Added synthetic speed-bump teeth (short blocks and forward-pointing triangles) and double/triple transverse slowing bars labelled `Paint::Other` to [roadwork.rs](src/roadwork.rs). Also tested 15-minute fine-tuning from `data/paint.model` with upweighted bright/faint pixels inside reviewed `nothing` polygons (`2.5×`, peak memory 2.04 GiB): on the 41 test views it lifted `drive4` precision (`75.2 → 78.5%`) and recall (`95.0 → 96.1%`), `line` F1 (`88.87 → 89.46%`), `zebra` F1 (`70.53 → 73.37%`), `stop` F1 (`18.37 → 25.94%`), and `other` F1 (`29.45 → 40.87%`), and lifted held-out lane counts on reserved stretches (`261 → 268/370`), drive 8 (`113 → 145/225`), and drive 9 (`187 → 190/229`). Because upweighting `nothing` polygons hurt night recall on drive 5 (`89.3 → 81.7%`, lanes `210 → 174`) and glare lanes on drive 1 (`80.4 → 78.4%` across drives 1–7, `any` F1 `89.35 → 89.16%`), `data/paint.model` stays published and only the synthetic speed-bump teeth and slowing bars are kept.

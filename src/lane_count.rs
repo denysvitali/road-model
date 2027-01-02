@@ -368,12 +368,12 @@ fn room_beyond(x: f64, stripes: &[(f64, Stripe)]) -> bool {
 
 /// A divider beside the car means at least two lanes. Two dividers
 /// in the same frame have another lane outside each, even when both
-/// are on the same side of the car.
+/// are on the same side of the car, provided a divider lies beside the car.
 fn beyond_dashes(stripes: &[(f64, Stripe)]) -> usize {
     // Look only as far as the second divider. Leave room for the
     // outside lane before a solid edge, and ignore paint beyond it.
     let mut dividers: Vec<f64> = Vec::new();
-    let mut least = 0;
+    let mut near = false;
     for &(x, stripe) in stripes {
         if stripe != Stripe::Divider || x.abs() > 6.5 {
             continue;
@@ -381,15 +381,19 @@ fn beyond_dashes(stripes: &[(f64, Stripe)]) -> usize {
         if !room_beyond(x, stripes) {
             continue;
         }
-        if x.abs() <= 2.7 {
-            least = least.max(2);
-        }
-        for &y in &dividers {
+        near |= x.abs() <= 2.7;
+        dividers.push(x);
+    }
+    if !near {
+        return 0;
+    }
+    let mut least = 2;
+    for (i, &x) in dividers.iter().enumerate() {
+        for &y in &dividers[..i] {
             if let Some(lanes) = fits((x - y).abs()) {
                 least = least.max(lanes + 2);
             }
         }
-        dividers.push(x);
     }
     least
 }
@@ -514,7 +518,9 @@ mod tests {
         assert_eq!(beyond_dashes(&[(1.9, Divider)]), 2);
         assert_eq!(beyond_dashes(&[(5.6, Divider), (1.9, Divider)]), 3);
         assert_eq!(beyond_dashes(&[(-5.6, Divider), (1.9, Divider)]), 4);
-        assert_eq!(beyond_dashes(&[(-5.6, Divider), (5.6, Divider)]), 5);
+        assert_eq!(beyond_dashes(&[(-5.6, Divider), (1.9, Divider), (5.6, Divider)]), 5);
+        // Two distant stripes with no divider beside the car must not pair up.
+        assert_eq!(beyond_dashes(&[(-5.6, Divider), (5.6, Divider)]), 0);
         // A distant stripe on its own, a shoulder and a badly spaced pair.
         assert_eq!(beyond_dashes(&[(5.6, Divider)]), 0);
         assert_eq!(beyond_dashes(&[(-1.9, Divider), (1.9, Solid), (5.6, Divider)]), 2);
