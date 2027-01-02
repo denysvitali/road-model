@@ -1,5 +1,9 @@
 # Progress
 
+## 2 January 2027 — Recover motorway glare dropouts via `FAR` fallback
+
+In [lane_count.rs](src/lane_count.rs), allowed motorway frames (`>= 22 m/s`) with fewer than three non-zero `LOCAL` votes to fall back to an agreed `FAR` stretch (`>= 2/3` agreement). Recovered 17 glare-dropout predictions (`miss`: 100 → 83), lifting drives 1–7 smoothed default from 8,726 to **8,732 (80.1%)** and `--image-dashes` from 8,949 to **8,955 (82.1%)** with zero regressions on reserved stretches (261/370), drive 8 (113/225), or drive 9 (187/229). Also tested filtering low-speed (`< 22 m/s`) votes by heading difference (`< 45°`): it gained 10 frames on drives 1–7 and 3 on reserved stretches (264/370), but lost 3 frames on city turns in drive 8 (113 → 110) and was not kept.
+
 ## 2 January 2027 — Filter non-signs and distance-plate advance signs in `compare --signs`
 
 Added three checks to [compare.rs](src/compare.rs):

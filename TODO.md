@@ -5,7 +5,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 ## Works
 
 - **Signs:** 81 kinds. Of 190 test signs 147 are seen, 124 of the right kind. Of 116 with a known place 94 are located, and 62 finds are false. [Details](docs/training.md)
-- Paint F1 is 89.35 % on 41 test views. [Counts from nearby frames](docs/markings.md#counts-from-nearby-frames) raise exact matches from 71.0 to 80.0 % on drives 1–7. [`--image-dashes`](docs/markings.md#dashes-in-the-original-image) reaches 82.0 % and ties the default at 70.5 % on reserved stretches. On [drive 9](docs/markings.md#on-a-new-drive) the estimate got 81.7 %, below the 89.1 % for always guessing two.
+- Paint F1 is 89.35 % on 41 test views. [Counts from nearby frames](docs/markings.md#counts-from-nearby-frames) raise exact matches from 71.0 to 80.1 % on drives 1–7. [`--image-dashes`](docs/markings.md#dashes-in-the-original-image) reaches 82.1 % and ties the default at 70.5 % on reserved stretches. On [drive 9](docs/markings.md#on-a-new-drive) the estimate got 81.7 %, below the 89.1 % for always guessing two.
 - **Roads:** signs and markings are matched to [OSM roads](docs/osm.md).
 - The [3D comparison](README.md#compare-the-photo-and-the-3d-scene) reconstructs vehicles, posts, walls, guardrails, curbs, sign assemblies and four ground surfaces. Reprojected road IoU was 89.8–93.1% across four held-out sets.
 - [Sign depth](docs/depth.md) was checked on 60 of 87 held-out pairs. The learned correction improved the median but increased the largest errors. It stays opt-in.
@@ -14,7 +14,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 ## Next
 
 - [x] **Tight bends in `lanes.rs`:** fixed out-of-range lateral bin clamping in `tilt()`, lifting drive 4 hairpins (797–845 s) from 28% to 66% raw and 41% to **100% (29/29)** smoothed, and drives 1–7 smoothed default to **80.0%** (reserved 70.5%).
-- [ ] Separate ramps and junctions before smoothing lane counts. For 99.9 % exact, at most 10 of 10,908 frames can be wrong. Currently 2,182 are wrong. Another 500 positioned frames lack a usable reference.
+- [ ] Separate ramps and junctions before smoothing lane counts. For 99.9 % exact, at most 10 of 10,908 frames can be wrong. Currently 2,176 are wrong (83 missing). Another 500 positioned frames lack a usable reference.
 - [ ] Find fresh development footage of streets with cycle lanes and no centre line. The [rule for short dashes](docs/markings.md#between-cycle-lanes) helped on synthetic roads only. Leave drive 8 for testing.
 - [ ] Label paired pole bases to check depth across slopes and occlusions. One post differed by 4.2 m. Reduce sign depth outliers on separate development roads.
 - [x] Segmentation: six more views helped sidewalks and parking but hurt signs and bollards — found why on an 11-view internal dev split: fine-tuning the local encoder degraded every dev drive (`-1.47%` avg mIoU), and four new/recreated training SVGs had sign/`Low wall` label errors (now fixed). A frozen-encoder `--continue-head` run improved fixed-divisor (`/21`) mIoU on all four test drives (`37.83%` → `38.93%`) and `Signs` (`50.0%` → `53.6%`), but rare-class false positives (`Pylon`, `Manhole`) and slight bollard/`drive1` drops kept variable-divisor mIoU below `data/segment.model` (`40.89%` vs `42.38%`), so `data/segment.model` stays published. [Details](docs/segmentation.md#why-the-57-view-run-regressed-on-signs-and-bollards)

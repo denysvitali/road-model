@@ -194,10 +194,14 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], spans: &[Span
     let mut votes = Vec::with_capacity(2 * FAR.0 + 1);
     let evidence: Vec<_> = frames.iter().map(|f| f.lanes).collect();
     for i in 0..frames.len() {
+        let fast = poses[i].telemetry.speed_mps >= FAST;
         for (window, local) in [(LOCAL, true), (FAR, false)] {
             votes.clear();
             votes.extend(nearby(i, window).map(|j| evidence[j]).filter(|&count| count != 0));
             if votes.len() < 3 {
+                if local && fast {
+                    continue;
+                }
                 break;
             }
             votes.sort_unstable();
@@ -207,7 +211,7 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], spans: &[Span
             if local || (agree && median > frames[i].lanes) {
                 frames[i].lanes = median;
             }
-            if poses[i].telemetry.speed_mps < FAST || agree {
+            if !fast || agree {
                 break;
             }
         }
@@ -427,6 +431,10 @@ mod tests {
         assert_eq!(road(&[3, 3, 0, 3, 4, 3, 2, 3, 3]), [3; 9]);
         assert_eq!(road(&[0, 0, 3, 0]), [0, 0, 3, 0]);
         assert_eq!(road(&[0; 20]), [0; 20]);
+        // On a fast road, a long glare dropout can still recover from the wider agreed stretch.
+        let mut glare = [3; 41];
+        glare[10..31].fill(0);
+        assert_eq!(road(&glare)[20], 3);
     }
 
     #[test]

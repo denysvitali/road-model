@@ -174,13 +174,13 @@ Add `--beyond-dashes` to either command above to try this. At the same speed, a 
 - Skip frames with a line within 0.8 m of the car's centre for this check. Use a lone divider up to 2.7 m away and pairs up to 6.5 m either side. A solid line on the same side must leave at least 2 m beyond the divider.
 - Before taking the median, raise the count only if at least two frames within 32 frames, 600 m and 20 s support that many lanes. A narrower pair of solid edges anywhere in that window vetoes the increase, including a single lane between solids.
 
-All versions of the [estimator](../src/lane_count.rs) take the median of visible counts up to 12 frames and 200 m either side. They need at least three votes. At 22 m/s or faster, if fewer than two thirds agree, look up to 32 frames and 600 m either side. Use the wider vote only when at least two thirds agree and it raises the local count, so it recovers lost distant lanes without erasing short three- or four-lane widenings. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
+All versions of the [estimator](../src/lane_count.rs) take the median of visible counts up to 12 frames and 200 m either side. They need at least three votes. At 22 m/s or faster, if fewer than three local votes are visible or fewer than two thirds agree, look up to 32 frames and 600 m either side. Use the wider vote only when at least two thirds agree and it raises the local count, so it recovers lost distant lanes and long glare dropouts without erasing short three- or four-lane widenings. Both windows stop at 20 s or a break in the drive. The mapped lane geometry stays unchanged.
 
 The last column follows the order of the three estimates, starting with the default.
 
 | Frames | Raw exact | Smoothed exact | `--beyond-dashes` exact | [`--image-dashes`](#dashes-in-the-original-image) exact | Within one, default / beyond / image |
 | --- | --- | --- | --- | --- | --- |
-| Drives 1–7, all 10,908 | 71.0 % | 80.0 % | 82.8 % | 82.0 % | 92.9 / 96.5 / 94.7 % |
+| Drives 1–7, all 10,908 | 71.0 % | 80.1 % | 82.8 % | 82.1 % | 93.1 / 96.5 / 94.9 % |
 | Of those, 370 on reserved stretches | 61.9 % | **70.5 %** | 63.2 % | **70.5 %** | 94.6 / 96.8 / 94.6 % |
 | Drive 1, motorway with 2 | 47 % | 61 % | 77 % | 71 % | 94 / 89 / 99 % |
 | Drive 1, motorway with 3 | 56 % | 70 % | 87 % | 82 % | 93 / 100 / 100 % |
@@ -205,7 +205,9 @@ Skipping out-of-range lateral bins in `tilt()` ([lanes.rs](../src/lanes.rs)) ins
 
 Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right with the raw counts. On drive 6 three-lane motorways scored 44 % (12/27) smoothed.
 
-Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,182 wrong including 100 missing predictions. The image check got 1,959 wrong including 100 missing. With `--beyond-dashes` 1,879 were wrong including 81 missing. The last two lines of `evaluate-lanes` report both totals.
+Allowing motorway frames (`>= 22 m/s`) with fewer than three local votes to fall back to an agreed `FAR` stretch recovered 17 glare-dropout predictions (`miss` 100 → 83), raising drives 1–7 smoothed default from 8,726 to 8,732 (80.1 %, within-one 10,137 → 10,154) and `--image-dashes` from 8,949 to 8,955 (82.1 %) with zero regressions on reserved stretches (261/370), drive 8 (113/225), or drive 9 (187/229). Filtering slow-road (`< 22 m/s`) votes by heading difference (`< 45°`) gained 10 frames on drives 1–7 and 3 on reserved stretches (264/370), but lost 3 frames on city turns in drive 8 (113 → 110) and was not kept.
+
+Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,176 wrong including 83 missing predictions. The image check got 1,953 wrong including 83 missing. With `--beyond-dashes` 1,879 were wrong including 81 missing. The last two lines of `evaluate-lanes` report both totals.
 
 On drive 4 at 797–845 s, we also tested tracking `Paint::Hatch` in [lanes.rs](../src/lanes.rs) to exclude hatched medians from being counted as lanes and infer an oncoming lane beyond them. That fixed the 801–804 s overcounts (3 → 2) and raised drive 4 raw matches by 11, but did not keep the oncoming lane through the tight bends at 807–813 s and 818–828 s where the car's left line drops out, and guessing beyond left hatching overcounted junction splits on drive 2 (358–382 s). It was not kept.
 
