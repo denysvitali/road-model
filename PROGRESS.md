@@ -1,5 +1,21 @@
 # Progress
 
+## 2 January 2027 — Reduce learned sign depth outliers
+
+Investigated why the previous `data/depth.model` blew up held-out 90th-percentile depth gaps (`16.43 → 19.35 m`) and degraded village/city/rural drives using 5-fold leave-one-drive-out (LODO) CV over 557 development pairs across drives 1–5 (outside reserved stretches). Found four root causes: (1) unregularized bias drifted to `+0.10` because motorway tracks made up ~90% of observations and `found.std / z` downweighted close urban views; (2) linear `(up - 1.5)` extrapolated upward on low-mounted signs (bollards, roadworks tripods); (3) aspect ratio inflated oblique views of fixed-shape signs (circles, triangles, octagons, square crossings) and pixel `scale` broke far-vs-near consistency; and (4) symmetric log-space loss under-penalized depth overestimation compared to underestimation in metres.
+
+Updated [depth.rs](src/scene/depth.rs), [training.rs](src/scene/depth/training.rs) and [kinds.rs](src/kinds.rs) (`is_fixed_shape`): dropped pixel scale, hinged `up` above `1.5`, restricted `aspect` to variable-shape signs, clamped scale to `0.70–1.42`, switched to pseudo-Huber loss on signed relative metre error (`exp(pred - y) - 1`) with regularized bias, balanced fast (`>= 22 m/s`) vs slow (`< 22 m/s`) training tracks, and used track-level `found.std / max_z` reliability. On 5-fold LODO dev CV, equal-drive average median fell from `5.01` (prior) / `4.41` (old) to **3.91 m** and equal-drive average p90 from `12.84` / `13.21` to **12.05 m**.
+
+Scored once on the 60 matched held-out pairs (`evaluate-depth`, plain and `--mask`), the retrained [depth.model](data/depth.model) replaced the previous model:
+
+| Held-out pooled gap (60 / 87 pairs) | Median | Mean | 90th percentile | Improved |
+| --- | ---: | ---: | ---: | ---: |
+| Usual size (prior) | 6.33 m | 8.21 m | 16.43 m | — |
+| Previous `data/depth.model` (`--mask`) | 6.17 m | 8.27 m | 19.35 m | 35 / 60 |
+| **New `data/depth.model` (`--mask`)** | **5.61 m** | **7.24 m** | **13.92 m** | **38 / 60** |
+
+Mean error beat usual sizes on four of five drives (drive 3: `9.97 → 7.91 m`, drive 4 p90: `16.43 → 8.19 m`, drive 5 p90: `23.72 → 16.95 m`). Learned sign depth stays opt-in.
+
 ## 2 January 2027 — Recover motorway glare dropouts via `FAR` fallback
 
 In [lane_count.rs](src/lane_count.rs), allowed motorway frames (`>= 22 m/s`) with fewer than three non-zero `LOCAL` votes to fall back to an agreed `FAR` stretch (`>= 2/3` agreement). Recovered 17 glare-dropout predictions (`miss`: 100 → 83), lifting drives 1–7 smoothed default from 8,726 to **8,732 (80.1%)** and `--image-dashes` from 8,949 to **8,955 (82.1%)** with zero regressions on reserved stretches (261/370), drive 8 (113/225), or drive 9 (187/229). Also tested filtering low-speed (`< 22 m/s`) votes by heading difference (`< 45°`): it gained 10 frames on drives 1–7 and 3 on reserved stretches (264/370), but lost 3 frames on city turns in drive 8 (113 → 110) and was not kept.

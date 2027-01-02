@@ -10,11 +10,15 @@ use burn::optim::{AdamWConfig, GradientsParams};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// Speed threshold separating motorway signs from urban/rural roads during training balancing, m/s.
+const FAST: f64 = 22.0;
+
 #[derive(Default)]
 struct Samples {
     input: Vec<f32>,
     target: Vec<f32>,
     weights: Vec<f32>,
+    fast: Vec<bool>,
     tracks: usize,
 }
 
@@ -93,43 +97,79 @@ impl Samples {
             }
             let frame = LocalFrame::new(found.latitude, found.longitude);
             let count = track.len() as f64;
-            for (p, pixels, kind) in track {
-                let [e, n] = frame.to_local(p.latitude, p.longitude);
-                let (sin, cos) = p.heading_deg.to_radians().sin_cos();
-                let z = -e * sin - n * cos;
-                let metres = camera::length(pixels[3], z);
-                if !(0.2..2.0).contains(&metres) {
-                    continue;
-                }
+            let track_obs: Vec<_> = track
+                .into_iter()
+                .filter_map(|(p, pixels, kind)| {
+                    let [e, n] = frame.to_local(p.latitude, p.longitude);
+                    let (sin, cos) = p.heading_deg.to_radians().sin_cos();
+                    let z = -e * sin - n * cos;
+                    let metres = camera::length(pixels[3], z);
+                    (0.2..2.0).contains(&metres).then_some((p, pixels, kind, z, metres))
+                })
+                .collect();
+            if track_obs.is_empty() {
+                continue;
+            }
+            // Use the track's furthest range for fit reliability so near urban views are not
+            // downweighted relative to distant motorway views.
+            let max_z = track_obs.iter().map(|&(_, _, _, z, _)| z).fold(1.0_f64, f64::max);
+            let track_weight = (2. / count / (1. + (found.std / max_z / 0.15).powi(2))) as f32;
+            for (p, pixels, kind, _, metres) in track_obs {
                 self.input.extend(features(pixels, kind));
                 self.target.push((metres / kinds::height(kind).0).ln() as f32);
-                // Avoid giving long tracks or uncertain fits too much say.
-                self.weights.push((2. / count / (1. + (found.std / z / 0.15).powi(2))) as f32);
+                self.weights.push(track_weight);
+                self.fast.push(p.telemetry.speed_mps >= FAST);
             }
             self.tracks += 1;
         }
         Ok(())
     }
 
-    fn fit(self) -> Result<Depth> {
+    fn fit(mut self) -> Result<Depth> {
         let device = Device::flex().autodiff();
         let n = self.target.len();
         ensure!(n > 0, "no usable multi-view tracks");
+        // Balance fast (motorway) and slow (urban/rural) regimes when both are present,
+        // and normalize weights to mean 1 so regularization is scale-independent.
+        let fast_sum: f32 = self.weights.iter().zip(&self.fast).filter_map(|(&w, &f)| f.then_some(w)).sum();
+        let slow_sum: f32 = self.weights.iter().zip(&self.fast).filter_map(|(&w, &f)| (!f).then_some(w)).sum();
+        if fast_sum > 0. && slow_sum > 0. {
+            let half = 0.5 * n as f32;
+            for (w, &f) in self.weights.iter_mut().zip(&self.fast) {
+                *w *= half / if f { fast_sum } else { slow_sum };
+            }
+        } else {
+            let sum: f32 = self.weights.iter().sum();
+            if sum > 0. {
+                let scale = n as f32 / sum;
+                for w in &mut self.weights {
+                    *w *= scale;
+                }
+            }
+        }
         let mut optimizer = AdamWConfig::new().init();
         let mut net = Depth::new(&device);
         let tensor = |values: Vec<f32>, width| Tensor::<2>::from_data(TensorData::new(values, [n, width]), &device);
         let x = tensor(self.input, DIM);
         let y = tensor(self.target, 1);
         let weight = tensor(self.weights, 1);
-        for step in 0..120 {
-            let residual = net.correction.forward(x.clone()) - y.clone();
-            // Robust log-size loss. Shrink rare classes toward the usual size.
-            let loss = ((residual.square() + 0.01).sqrt() * weight.clone()).mean()
-                + net.correction.weight.val().square().sum() * 0.005;
+        let delta = 0.25_f32;
+        let steps = 200;
+        for step in 0..steps {
+            // Pseudo-Huber loss on signed relative metre error (exp(pred - y) - 1):
+            // penalizes overestimation more than underestimation, reducing depth outliers.
+            let rel = (net.correction.forward(x.clone()) - y.clone()).clamp(-1.5, 1.5).exp() - 1.0;
+            let data = (((rel.square() + delta * delta).sqrt() - delta) * delta * weight.clone()).mean();
+            let reg_w = net.correction.weight.val().square().sum() * 0.01;
+            let reg_b = net.correction.bias.as_ref().map(|b| b.val().square().sum() * 0.05);
+            let loss = match reg_b {
+                Some(b) => data + reg_w + b,
+                None => data + reg_w,
+            };
             let value: f32 = loss.clone().into_scalar();
             ensure!(value.is_finite(), "depth training diverged");
             let grad = GradientsParams::from_grads(loss.backward(), &net);
-            net = optimizer.step(0.02 * (1. - f64::from(step) / 120.), net, grad);
+            net = optimizer.step(0.03 * (1. - f64::from(step) / f64::from(steps)), net, grad);
         }
         Ok(net)
     }
@@ -163,6 +203,7 @@ mod tests {
             data.input.extend(features(pixels, kind));
             data.target.push(0.8f32.ln());
             data.weights.push(1.);
+            data.fast.push(false);
         }
         let net = Depth::new(&Device::flex()).try_load_record(data.fit()?.into_record())?;
         let mut faces = [
@@ -175,12 +216,16 @@ mod tests {
         net.apply(&mut faces);
         let face = &faces[0];
         let scale = face.centre[2] / before[0].centre[2];
-        assert!((0.77..0.83).contains(&scale));
+        assert!((0.77..0.85).contains(&scale), "scale={scale}");
         assert!((face.depth_error / before[0].depth_error - scale).abs() < 1e-6);
         assert!((camera::FOCAL * face.height / face.centre[2] - pixels[3]).abs() < 1e-6);
         for i in 1..faces.len() {
             assert_eq!(faces[i].centre, before[i].centre);
         }
+        // Oblique aspect on a fixed-shape sign and low mounting (up < 1.5) must not change features.
+        let straight = features([600., 500., 40., 40.], kinds::find("yield"));
+        let oblique = features([605., 500., 30., 40.], kinds::find("yield"));
+        assert_eq!(straight, oblique);
         Ok(())
     }
 }

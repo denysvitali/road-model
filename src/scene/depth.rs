@@ -16,7 +16,7 @@ mod evaluation;
 #[cfg(not(target_arch = "wasm32"))]
 pub use evaluation::evaluate;
 
-const DIM: usize = kinds::KINDS.len() + 10;
+const DIM: usize = kinds::KINDS.len() + 7;
 
 #[derive(Module, Debug)]
 pub struct Depth {
@@ -33,8 +33,7 @@ fn features([x, y, w, h]: PixelBox, kind: Option<kinds::Kind>) -> [f32; DIM] {
     let name = kind.map_or("", |i| kinds::KINDS[i]);
     let side = ((x + 0.5 * w - camera::CENTRE[0]) / h).abs();
     let up = (camera::CENTRE[1] - y - 0.5 * h) / h;
-    let aspect = (w / h).ln();
-    let scale = (h / 45.).ln();
+    let aspect = if kinds::is_fixed_shape(kind) { 0. } else { (w / h).ln() };
     let shape = [
         f64::from(kind.is_none()),
         f64::from(name.starts_with("maxspeed:")),
@@ -42,10 +41,9 @@ fn features([x, y, w, h]: PixelBox, kind: Option<kinds::Kind>) -> [f32; DIM] {
         3. * aspect,
         2. * aspect.abs(),
         (side - 6.) / 4.,
-        (up - 1.5) / 1.5,
-        (up - 1.5).abs() - 0.6,
-        scale,
-        scale.abs(),
+        // High `up` identifies smaller urban signs on tall poles; do not extrapolate
+        // upward for low-mounted signs (traffic-island bollards, temporary tripods).
+        ((up - 1.5) / 1.5).max(0.),
     ];
     row[kinds::KINDS.len()..].copy_from_slice(&shape.map(|v| v.clamp(-2., 2.) as f32));
     row
@@ -90,7 +88,7 @@ impl Depth {
         let offsets = self.correction.forward(tensor).into_data();
         for (i, offset) in indices.into_iter().zip(offsets.iter::<f64>()) {
             let s = &mut signs[i];
-            let scale = offset.clamp(-0.45, 0.45).exp();
+            let scale = offset.clamp(-0.35, 0.35).exp();
             s.depth_error *= scale;
             s.project_at(s.centre[2] * scale);
         }

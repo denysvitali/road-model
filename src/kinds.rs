@@ -92,6 +92,16 @@ pub fn find(name: &str) -> Option<Kind> {
     KINDS.iter().position(|kind| *kind == name)
 }
 
+/// Whether the sign has a fixed physical aspect ratio (circle, triangle, octagon, or square
+/// crossing), so a narrower detected box reflects oblique viewing rather than a taller sign.
+pub fn is_fixed_shape(kind: Option<Kind>) -> bool {
+    match kind.map_or("", |kind| KINDS[kind]) {
+        name if name.starts_with("warning:") || name.starts_with("maxspeed:") || ROUND.contains(&name) => true,
+        "crossing" | "stop" | "yield" => true,
+        _ => false,
+    }
+}
+
 /// Usual height in metres and the noise of its logarithm. Most signs are 60 or 90 cm wide.
 pub fn height(kind: Option<Kind>) -> (f64, f64) {
     match kind.map_or("", |kind| KINDS[kind]) {
