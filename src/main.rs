@@ -108,6 +108,11 @@ enum Command {
         drive: Vec<PathBuf>,
         #[arg(long, default_value_t = 3.0)]
         minutes: f64,
+        #[arg(long, default_value_t = 0.002)]
+        learning_rate: f64,
+        /// Continue training the classifier head from a complete segmentation model.
+        #[arg(long)]
+        continue_head: bool,
         /// Also decode the labels in segments/extra from the private video.
         #[arg(long)]
         include_video: bool,
@@ -324,9 +329,9 @@ fn main() -> Result<()> {
             let time = Duration::try_from_secs_f64(minutes * 60.0)?;
             segment::train_encoder(&drive, from.as_deref(), &output, time, learning_rate, include_video)?;
         }
-        Command::TrainSegment { encoder, output, drive, minutes, include_video } => {
+        Command::TrainSegment { encoder, output, drive, minutes, learning_rate, continue_head, include_video } => {
             let time = Duration::try_from_secs_f64(minutes * 60.0)?;
-            segment::train(&drive, &encoder, &output, time, include_video)?;
+            segment::train(&drive, &encoder, &output, time, learning_rate, continue_head, include_video)?;
         }
         Command::EvaluateSegment { drive, model, train, include_video } => {
             segment::evaluate(&model, &drive, train, include_video)?;

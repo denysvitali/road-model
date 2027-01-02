@@ -398,8 +398,16 @@ impl Learner for Head {
     }
 }
 
-pub fn train(drive: &[PathBuf], base: &Path, output: &Path, time: Duration, include_video: bool) -> Result<()> {
-    ensure!(!time.is_zero(), "expected a positive duration");
+pub fn train(
+    drive: &[PathBuf],
+    base: &Path,
+    output: &Path,
+    time: Duration,
+    rate: f64,
+    continue_head: bool,
+    include_video: bool,
+) -> Result<()> {
+    ensure!(rate.is_finite() && rate > 0. && !time.is_zero(), "expected positive rate and duration");
     ensure!(!output.exists(), "train into a new file");
     let device = Device::flex();
     let encoder = checkpoint(base, &device)?;
@@ -407,13 +415,13 @@ pub fn train(drive: &[PathBuf], base: &Path, output: &Path, time: Duration, incl
     println!("Encoding {} training frames", examples.len());
     let points = Points::new(&encoder, &examples, &device)?;
     drop(examples);
-    let head = Head::new(&device.autodiff());
+    let head = if continue_head { load(base, &device.autodiff())?.head } else { Head::new(&device.autodiff()) };
     let mut rng = Rng::with_seed(84);
     optimise_with(
         head,
         move |size| points.batch(&mut rng, size),
         time,
-        0.002,
+        rate,
         |head| {
             Segmenter { encoder: encoder.clone(), head }.into_record().save(output)?;
             Ok(())

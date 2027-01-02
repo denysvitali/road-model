@@ -1,5 +1,13 @@
 # Progress
 
+## 1 January 2027 — Segmentation 57-view regression investigation and training mask fixes
+
+Investigated why the 57-view segmentation run regressed on signs and bollards using an 11-view internal development split across drives 2, 4 and 6 (since `data/drive6/segments/test` has no bollards or parking), without peeking at test sets:
+
+- **Fine-tuning the encoder was the main regression:** keeping the frozen encoder from `data/segment.model` gained **+2.16%** average dev mIoU (`47.59%` → `49.75%`) when adding the 6 new views, whereas fine-tuning the encoder dropped every dev drive (`49.75%` → `48.28%`, hurting bollards `-3.7%`, drive 6 signs `-7.6%`, drive 6 sidewalks `-12.1%`).
+- **Fixed four training SVG errors** ([156974.svg](data/drive6/segments/extra/156974.svg) overpass `Building` → `Low wall`, [626863.svg](data/drive6/segments/extra/626863.svg) banner `Signs` → `Fixtures`, and missed triangular signs in [751714.svg](data/drive4/segments/extra/751714.svg) and [1095194.svg](data/drive4/segments/extra/1095194.svg)).
+- **Added `--continue-head` and `--learning-rate`** to `train-segment`. A 60 s frozen-encoder `--continue-head` run jumped `drive6` dev from `51.44%` to **53.83%** mIoU (`89.22%` → `90.40%` accuracy). Scored once on the four held-out test sets, it beat `data/segment.model` on fixed-divisor (`/21`) mIoU across all four drives (`37.83%` → `38.93%`), `Signs` (`50.0%` → `53.6%`), and drive 3 sidewalks/parking, but sparse false positives on absent rare classes (`Pylon`, `Manhole`, `Guardrail`) and slight bollard/`drive1` drops lowered variable-divisor mIoU (`42.38%` → `40.89%`), so `data/segment.model` stays published.
+
 ## 1 January 2027 — Motorway carriageway edge bounds
 
 Bounded raw motorway lane counts (`>= 22 m/s`) in [lane_count.rs](src/lane_count.rs) by local carriageway edge lanes: a lane with a long (100 m+) solid white marking on the outside and a dashed divider (1.5–8 m dashes, matching [lanes.rs](src/lanes.rs)) on the inside excludes oncoming carriageways across the median and hard shoulders outside the carriageway edge. Kept `--beyond-dashes` on the tighter 1.5–6 m divider filter so 6–8 m dividers do not trigger false wide counts on two-lane motorways.

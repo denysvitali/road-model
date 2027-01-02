@@ -57,6 +57,16 @@ A model trained on these 57 frames, with a fine-tuned encoder, was the better of
 
 Compare later models with the first number of each pair.
 
+#### Why the 57-view run regressed on signs and bollards
+
+Because the three development views in `data/drive6/segments/test` contain no bollards and no parking, we ran a controlled ablation on an 11-view internal development split across drives 2, 4 and 6 (4+4+3 views, keeping all four test sets untouched):
+
+- **Fine-tuning the local encoder hurt every development drive:** keeping the published frozen encoder on 49 views scored **49.75%** average mean IoU across the three development drives (`+2.16` points over the 43-view split without the six new views, improving sidewalks, parking, poles and drive 4 bollards). Fine-tuning the encoder on the same 49 views dropped average mean IoU to **48.28%** (`-1.47` points), hurting drive 2 bollards (`-3.7`), drive 6 signs (`-7.6`), drive 6 sidewalks (`-12.1`) and drive 2 parking (`-7.6`).
+- **Four training mask errors** were found by inspecting the new and recreated training views: `data/drive6/segments/extra/156974.svg` labelled a concrete highway overpass as `Building` instead of `Low wall`, `data/drive6/segments/extra/626863.svg` labelled an overhead street banner as `Signs` instead of `Fixtures`, and `data/drive4/segments/extra/{751714,1095194}.svg` missed visible triangular road signs. Fixing those four masks raised drive 4 internal development mean IoU from `48.70%` to `51.05%` (`Signs` from `48.2%` to `51.7%`).
+- **Continuing the head from `data/segment.model`** (`train-segment --continue-head --learning-rate 0.0003` for 60 s / 3,830 steps on all 57 views with the frozen encoder) raised `drive6` development accuracy from `89.22%` to `90.40%` and mean IoU from `51.44%` to `53.83%` (19 classes, zero bollard false positives).
+
+Scored once on the four held-out test sets, that frozen-encoder `--continue-head` model improved fixed-divisor (`/21`) mean IoU on every drive (`37.83%` → `38.93%` mean: drive 2 `38.1%` → `39.5%`, drive 1 `35.4%` → `36.2%`, drive 3 `36.9%` → `38.4%`, drive 7 `40.9%` → `41.6%`), lifted `Signs` (`50.0%` → `53.6%` mean, drive 2 `52.0%` → `67.6%`), and lifted drive 3 sidewalks (`41.7%` → `50.8%`) and parking (`0.4%` → `22.9%`). However, sparse false positives on absent classes (`Pylon`, `Manhole`, `Guardrail`) and slight drops in bollards and `drive1` pixel accuracy (`80.91%` → `77.91%`) reduced variable-divisor mean IoU from `42.38%` to `40.89%`, so `data/segment.model` remains the published model.
+
 ### Held-out IoU by class
 
 Each cell shows the previous model followed by the current one. FP means the model predicted a class absent from the labels, scoring zero. A dash means both were empty.
