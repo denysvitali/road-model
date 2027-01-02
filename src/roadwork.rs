@@ -331,6 +331,30 @@ impl Road {
                 let x = x + 0.1 + f64::from(i) * base * 1.45;
                 shapes.push((Paint::Yield, vec![[x, at + height], [x + base, at + height], [x + base / 2.0, at]]));
             }
+        } else if kind < 0.62 {
+            // Speed-bump teeth across the road: much shorter than zebra stripes, not a crossing.
+            let (base, length) = (0.35 + rng.f64() * 0.2, 0.5 + rng.f64() * 0.55);
+            let gap = base * (0.85 + 0.35 * rng.f64());
+            let from = left + 0.1;
+            let triangles = rng.bool();
+            for i in 0..((right - from) / (base + gap)) as i32 + 1 {
+                let x = from + f64::from(i) * (base + gap);
+                let shape = if triangles {
+                    vec![[x, at], [x + base, at], [x + base / 2.0, at + length]]
+                } else {
+                    bar(x, at, base, length)
+                };
+                shapes.push((Paint::Other, shape));
+            }
+        } else if kind < 0.70 {
+            // Double or triple transverse bars that slow drivers down, not a stop line.
+            let count = rng.i32(2..=4);
+            let thick = 0.18 + rng.f64() * 0.18;
+            let step = thick + 0.35 + rng.f64() * 0.75;
+            let x = left + lane * f64::from(first) + 0.1;
+            for i in 0..count {
+                shapes.push((Paint::Other, bar(x, at + f64::from(i) * step, wide - 0.2, thick)));
+            }
         }
         if rng.f32() < 0.35 {
             let x = left + lane * (f64::from(rng.i32(0..lanes)) + 0.5);

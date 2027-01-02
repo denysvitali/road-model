@@ -1,5 +1,9 @@
 # Progress
 
+## 2 January 2027 — Synthetic speed-bump teeth & slowing bars in `roadwork.rs`, and paint hard-negative experiment
+
+Added synthetic speed-bump teeth (short blocks and forward-pointing triangles) and double/triple transverse slowing bars labelled `Paint::Other` to [roadwork.rs](src/roadwork.rs). Also tested 15-minute fine-tuning from `data/paint.model` with upweighted bright/faint pixels inside reviewed `nothing` polygons (`2.5×`, peak memory 2.04 GiB): on the 41 test views it lifted `drive4` precision (`75.2 → 78.5%`) and recall (`95.0 → 96.1%`), `line` F1 (`88.87 → 89.46%`), `zebra` F1 (`70.53 → 73.37%`), `stop` F1 (`18.37 → 25.94%`), and `other` F1 (`29.45 → 40.87%`), and lifted held-out lane counts on reserved stretches (`261 → 268/370`), drive 8 (`113 → 145/225`), and drive 9 (`187 → 190/229`). Because upweighting `nothing` polygons hurt night recall on drive 5 (`89.3 → 81.7%`, lanes `210 → 174`) and glare lanes on drive 1 (`80.4 → 78.4%` across drives 1–7, `any` F1 `89.35 → 89.16%`), `data/paint.model` stays published and only the synthetic speed-bump teeth and slowing bars are kept.
+
 ## 2 January 2027 — Long-lane fallback for broken left motorway edges
 
 In [lane_count.rs](src/lane_count.rs), allowed a 100 m+ motorway lane with `left: solid` and a local motorway dashed divider on its inside to bound the left carriageway edge even when a brief marking glitch (e.g. a metal guardrail splitting the solid white line) breaks the edge marking, provided no dashed divider or yellow roadworks line is present there. Kept the right edge on local `Stripe::Edge` only so right-hand auxiliary and climbing lanes are never clipped.
