@@ -25,7 +25,7 @@ As of 1 January 2027, with seven development drives, drive 8 only for testing an
 - [ ] Improve city streets and short third lanes on motorways. On drive 4 those motorways now score 57 % raw and 78 % smoothed (up from 46 % and 68 %).
 - [ ] Stop and give-way lines, arrows: hardly any in the test views yet
 - [ ] Teeth of speed bumps pass for zebra crossings, and double bars that slow drivers down for stop lines
-- [ ] `compare --signs`: leave out signs with a distance plate below, and [finds that are no signs](docs/osm.md)
+- [x] `compare --signs`: leave out signs with a distance plate below, and [finds that are no signs](docs/osm.md) — added score/height/face-size plausibility checks, warning-stack detection, and image-based white distance-plate filtering (drives 3/5/6/7: 13 → 12; drives 1/2/4: 76 → 61, dropping 11 false positives and 4 advance-warning signs).
 - [ ] Import into fsdviz
 
 ## How to continue

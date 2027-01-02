@@ -1,5 +1,14 @@
 # Progress
 
+## 2 January 2027 — Filter non-signs and distance-plate advance signs in `compare --signs`
+
+Added three checks to [compare.rs](src/compare.rs):
+- Plausibility filter on judge `score` (`>= 0.8`), `height_m` (`0.5–6.5 m`), and physical face size (`0.38–1.60 m` wide, `0.40–1.55 m` tall) to reject wheels, lorry stickers, small marker plates, overhead gantries, and tall shop logos.
+- Warning-stack check to skip `stop`/`yield` signs mounted directly above or below a `warning:*` sign.
+- Image check on the best unclipped video frame to skip `stop`/`yield` signs with a neutral-white rectangular distance plate directly below (distinguishing white plates from blue mandatory signs and uniform bright sky).
+
+Across drives 3, 5, 6 and 7, suggestions dropped from 13 to 12 (removing the false shop-logo stop sign while keeping all 10 real signs). Across drives 1, 2 and 4, suggestions dropped from 76 to 61, removing 11 non-sign false positives and 4 advance-warning signs with distance plates with zero real junction signs lost.
+
 ## 2 January 2027 — Fix tight-bend tilt estimation in `lanes.rs`
 
 Stopped `tilt()` in [lanes.rs](src/lanes.rs) from clamping out-of-range lateral paint (`|aside| >= 13 m`) into the edge histogram bins. Previously, maximizing `sum(b^2)` rewarded pushing curved-road paint past `-13 m` into bin `0`, pegging `pitch` to `-0.006` (the wrong sign) and creating multi-metre lateral sawtooth drift that broke lines in tight bends.

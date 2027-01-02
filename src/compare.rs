@@ -1,15 +1,19 @@
 //! Lists where a drive and OpenStreetMap disagree about zebra crossings, and signs that the map
 //! lacks, for a person to look at.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 use anyhow::{Context, Result};
+use image::RgbImage;
 use serde_json::{Value, json};
 
 use crate::attach::middle;
+use crate::locate::PixelBox;
 use crate::osm::{Place, Roads, Way};
 use crate::route::{Spot, route};
 use crate::track::{LocalFrame, Pose};
+use crate::video;
 
 /// A crossing on the map this close is the same one, metres. Mappers may place it at a kerb.
 const SAME: f64 = 15.0;
@@ -29,9 +33,23 @@ const LIGHTS: f64 = 30.0;
 /// near the sign.
 const PAST: std::ops::Range<f64> = 15.0..60.0;
 
+/// Minimum judge confidence for a sign suggestion to be worth a human check.
+const SURE: f64 = 0.8;
+/// Plausible height above the road for a roadside sign, metres.
+const HEIGHT: std::ops::RangeInclusive<f64> = 0.5..=6.5;
+/// Plausible physical face width and height for stop, give-way and speed limit signs, metres.
+const WIDTH: std::ops::RangeInclusive<f64> = 0.38..=1.6;
+const FACE_HEIGHT: std::ops::RangeInclusive<f64> = 0.4..=1.55;
+
 /// Takes the output of `markings`, best after `attach` has marked the unlikely ones, and that of
 /// `detect` if there is one.
-pub fn compare(json: &Value, signs: Option<&Value>, roads: &Roads, poses: &[Pose]) -> Result<Value> {
+pub fn compare(
+    json: &Value,
+    signs: Option<&Value>,
+    video: Option<&Path>,
+    roads: &Roads,
+    poses: &[Pose],
+) -> Result<Value> {
     let features = json["features"].as_array().context("not a GeoJSON feature collection")?;
     let zebras = |kind: &'static str| {
         let of_kind = features.iter().map(|f| (f, &f["properties"])).filter(move |(_, p)| p["kind"] == kind);
@@ -65,20 +83,41 @@ pub fn compare(json: &Value, signs: Option<&Value>, roads: &Roads, poses: &[Pose
         }
     }
     if let Some(signs) = signs {
-        differences.extend(missing_signs(signs, roads, poses, &route)?);
+        differences.extend(missing_signs(signs, video, roads, poses, &route)?);
     }
     Ok(json!({ "type": "FeatureCollection", "features": differences }))
 }
 
 /// Stop and give-way signs that aren't mapped, and speed limits of roads for which the map has none.
 /// A different limit is no mistake of the map: many are for ramps, lorries or roadworks.
-fn missing_signs(json: &Value, roads: &Roads, poses: &[Pose], route: &[Option<Spot>]) -> Result<Vec<Value>> {
-    let mut missing = Vec::new();
+fn missing_signs(
+    json: &Value,
+    video: Option<&Path>,
+    roads: &Roads,
+    poses: &[Pose],
+    route: &[Option<Spot>],
+) -> Result<Vec<Value>> {
+    let features = json["features"].as_array().context("signs are not a GeoJSON feature collection")?;
+    // Warning signs by frame, to recognise advance give-way/stop signs mounted above them.
+    let mut warnings: BTreeMap<u64, Vec<PixelBox>> = BTreeMap::new();
+    for feature in features {
+        let properties = &feature["properties"];
+        if properties["class"].as_str().is_some_and(|c| c.starts_with("warning:")) {
+            for (ms, pixels) in views(properties) {
+                warnings.entry(ms).or_default().push(pixels);
+            }
+        }
+    }
+
+    let mut candidates = Vec::new();
     let mut limits = HashSet::new();
-    let mut listed = Vec::new();
-    for feature in json["features"].as_array().context("signs are not a GeoJSON feature collection")? {
+    let mut missing = Vec::new();
+    for (order, feature) in features.iter().enumerate() {
         let properties = &feature["properties"];
         let class = properties["class"].as_str().context("sign without class")?;
+        if !is_plausible_sign(properties) {
+            continue;
+        }
         let Some(at) = middle(&feature["geometry"]) else { continue };
         let time = properties["time_s"].as_f64().context("sign without time")?;
         let highway = match class {
@@ -90,7 +129,7 @@ fn missing_signs(json: &Value, roads: &Roads, poses: &[Pose], route: &[Option<Sp
                     // Its limit is repeated along the road, and on both sides.
                     && limits.insert((way.id, class))
                 {
-                    missing.push(difference(at, class, "not_in_osm", time, json!({ "osm_way": way.id })));
+                    missing.push((order, difference(at, class, "not_in_osm", time, json!({ "osm_way": way.id }))));
                 }
                 continue;
             }
@@ -100,14 +139,216 @@ fn missing_signs(json: &Value, roads: &Roads, poses: &[Pose], route: &[Option<Sp
             let is = |p: &Place| p.tags.get("highway").is_some_and(|v| v == value);
             roads.points.iter().any(|p| is(p) && distance(at, p.at) <= reach)
         };
-        // One that was hidden for a while is found twice.
-        let again = listed.iter().any(|&(other, place)| other == class && distance(at, place) <= SIGN);
-        if !near(highway, SIGN) && !near("traffic_signals", LIGHTS) && !again {
-            listed.push((class, at));
-            missing.push(difference(at, class, "not_in_osm", time, json!({})));
+        if near(highway, SIGN) || near("traffic_signals", LIGHTS) {
+            continue;
+        }
+        let seen = views(properties);
+        if stacked_with_warning(&seen, &warnings) {
+            continue;
+        }
+        candidates.push((order, class, at, time, best_view(&seen)));
+    }
+
+    // Check the best video view of each candidate stop/yield sign for a white distance plate below.
+    let mut plate_frames = HashSet::new();
+    if let Some(path) = video {
+        let wanted: HashSet<u64> = candidates.iter().filter_map(|(_, _, _, _, v)| v.map(|(ms, _)| ms)).collect();
+        if !wanted.is_empty() {
+            let mut frames: BTreeMap<u64, RgbImage> = BTreeMap::new();
+            video::read_frames(
+                path,
+                |time| wanted.contains(&video::millis(time)),
+                |time, image| {
+                    frames.insert(video::millis(time), image);
+                    Ok(())
+                },
+            )?;
+            for (i, (_, _, _, _, view)) in candidates.iter().enumerate() {
+                if let Some((ms, pixels)) = view
+                    && let Some(image) = frames.get(ms)
+                    && has_distance_plate(image, *pixels)
+                {
+                    plate_frames.insert(i);
+                }
+            }
         }
     }
-    Ok(missing)
+
+    let mut listed = Vec::new();
+    for (i, (order, class, at, time, _)) in candidates.into_iter().enumerate() {
+        if plate_frames.contains(&i) {
+            continue;
+        }
+        // One that was hidden for a while is found twice.
+        let again = listed.iter().any(|&(other, place)| other == class && distance(at, place) <= SIGN);
+        if !again {
+            listed.push((class, at));
+            missing.push((order, difference(at, class, "not_in_osm", time, json!({}))));
+        }
+    }
+    missing.sort_by_key(|(order, _)| *order);
+    Ok(missing.into_iter().map(|(_, feature)| feature).collect())
+}
+
+/// Reject detections whose score, height above the road, or physical face size makes a real
+/// roadside sign implausible (wheels, stickers on lorries, overhead gantries, tall logos).
+fn is_plausible_sign(properties: &Value) -> bool {
+    if properties["score"].as_f64().is_some_and(|score| score < SURE) {
+        return false;
+    }
+    if properties["height_m"].as_f64().is_some_and(|height| !HEIGHT.contains(&height)) {
+        return false;
+    }
+    if let Some(size) = properties["size_m"].as_array()
+        && let (Some(w), Some(h)) = (size.first().and_then(Value::as_f64), size.get(1).and_then(Value::as_f64))
+        && (!WIDTH.contains(&w) || !FACE_HEIGHT.contains(&h))
+    {
+        return false;
+    }
+    true
+}
+
+fn views(properties: &Value) -> Vec<(u64, PixelBox)> {
+    properties["views"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|view| {
+            let ms = view["ms"].as_u64()?;
+            let b = view["box"].as_array()?;
+            let pixels = [b.first()?.as_f64()?, b.get(1)?.as_f64()?, b.get(2)?.as_f64()?, b.get(3)?.as_f64()?];
+            Some((ms, pixels))
+        })
+        .collect()
+}
+
+/// Choose the largest view with enough room below the sign to see a distance plate.
+fn best_view(views: &[(u64, PixelBox)]) -> Option<(u64, PixelBox)> {
+    let margin = 8.0;
+    let (w, h) = (f64::from(crate::camera::SIZE.0), f64::from(crate::camera::SIZE.1));
+    views
+        .iter()
+        .copied()
+        .filter(|(_, [x, y, bw, bh])| *bw >= 28.0 && *x >= margin && x + bw <= w - margin && y + bh * 1.75 <= h)
+        .max_by(|a, b| a.1[2].total_cmp(&b.1[2]))
+}
+
+/// A give-way or stop sign stacked directly with a warning sign announces a junction ahead.
+fn stacked_with_warning(seen: &[(u64, PixelBox)], warnings: &BTreeMap<u64, Vec<PixelBox>>) -> bool {
+    seen.iter().any(|&(ms, [x, y, w, h])| {
+        warnings.get(&ms).is_some_and(|others| {
+            others.iter().any(|&[ox, oy, ow, oh]| {
+                let cx = x + w / 2.0;
+                let ocx = ox + ow / 2.0;
+                let below = oy >= y + h * 0.7 && oy <= y + h * 1.5;
+                let above = y >= oy + oh * 0.7 && y <= oy + oh * 1.8;
+                (cx - ocx).abs() <= 0.5 * w.max(ow) && (0.5..=1.6).contains(&(ow / w)) && (below || above)
+            })
+        })
+    })
+}
+
+/// Whether the image shows a rectangular neutral-white distance plate directly below the sign.
+/// Distinguishes white supplementary plates from blue round mandatory signs and uniform bright sky.
+fn has_distance_plate(image: &RgbImage, [x, y, w, h]: PixelBox) -> bool {
+    let (iw, ih) = (image.width() as i32, image.height() as i32);
+    if w < 28.0 || h < 24.0 {
+        return false;
+    }
+    let is_neutral_bright = |px: i32, py: i32| -> Option<i32> {
+        if px < 0 || py < 0 || px >= iw || py >= ih {
+            return None;
+        }
+        let [r, g, b] = image.get_pixel(px as u32, py as u32).0.map(i32::from);
+        let lum = (r + 2 * g + b) / 4;
+        let sat = r.max(g).max(b) - r.min(g).min(b);
+        (lum >= 115 && sat <= 35 && b - r <= 14).then_some(lum)
+    };
+    let luma = |px: i32, py: i32| -> Option<i32> {
+        if px < 0 || py < 0 || px >= iw || py >= ih {
+            return None;
+        }
+        let [r, g, b] = image.get_pixel(px as u32, py as u32).0.map(i32::from);
+        Some((r + 2 * g + b) / 4)
+    };
+
+    let x0 = (x + 0.15 * w).round() as i32;
+    let x1 = (x + 0.85 * w).round() as i32;
+    let span = (x1 - x0).max(1);
+    let y_start = (y + h).round() as i32;
+    let y_end = (y + h * 1.75).round() as i32;
+    if y_end >= ih || x0 < 0 || x1 >= iw {
+        return false;
+    }
+
+    // Find the longest contiguous band of rows with mostly bright neutral pixels.
+    let mut best = (0i32, 0i32);
+    let mut run_start = None;
+    for py in y_start..y_end {
+        let mut bright = 0;
+        for px in x0..x1 {
+            if is_neutral_bright(px, py).is_some() {
+                bright += 1;
+            }
+        }
+        let row_ok = bright * 10 >= span * 5;
+        match (run_start, row_ok) {
+            (None, true) => run_start = Some(py),
+            (Some(s), false) => {
+                if py - s > best.1 - best.0 {
+                    best = (s, py);
+                }
+                run_start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = run_start
+        && y_end - s > best.1 - best.0
+    {
+        best = (s, y_end);
+    }
+
+    let (top, bottom) = best;
+    let band_h = f64::from(bottom - top);
+    // Must sit right below the sign and have a plate-like height (wider than tall).
+    if f64::from(top - y_start) > 0.35 * h || band_h < 0.2 * h || band_h > 0.72 * h {
+        return false;
+    }
+
+    let mut bright_sum = 0i64;
+    let mut bright_n = 0i64;
+    for py in top..bottom {
+        for px in x0..x1 {
+            if let Some(l) = is_neutral_bright(px, py) {
+                bright_sum += i64::from(l);
+                bright_n += 1;
+            }
+        }
+    }
+    if bright_n == 0 {
+        return false;
+    }
+    let plate_lum = (bright_sum / bright_n) as i32;
+
+    // Require the plate to stand out brighter than the background to its sides,
+    // so uniform bright overcast sky behind a pole is never mistaken for a plate.
+    let mut side_sum = 0i64;
+    let mut side_n = 0i64;
+    for py in top..bottom {
+        for sx in [(x - 0.35 * w).round() as i32, (x + 1.35 * w).round() as i32] {
+            if let Some(l) = luma(sx, py) {
+                side_sum += i64::from(l);
+                side_n += 1;
+            }
+        }
+    }
+    let brighter_than_sides = side_n > 0 && plate_lum - (side_sum / side_n) as i32 >= 18;
+    let below_y = (bottom + 2).min(ih - 1);
+    let below_diff = (x0..x1).filter_map(|px| luma(px, below_y)).filter(|&l| (plate_lum - l).abs() >= 18).count();
+    let has_bottom_edge = below_diff * 10 >= span as usize * 5;
+
+    has_bottom_edge && brighter_than_sides
 }
 
 /// The road after a sign, unless the car turned off there: then the sign may be for another one.
@@ -186,7 +427,7 @@ mod tests {
         };
         let found = json!({ "features": [zebra("marking", 100.0), zebra("paint", 101.0), zebra("paint", 302.0)] });
         let list = |roads: &Roads| -> Vec<_> {
-            let list = compare(&found, None, roads, &poses).unwrap();
+            let list = compare(&found, None, None, roads, &poses).unwrap();
             let features = list["features"].as_array().unwrap();
             features
                 .iter()
@@ -235,7 +476,7 @@ mod tests {
         };
         let list = |signs: &[Value], poses: &[Pose]| -> Vec<_> {
             let signs = json!({ "features": signs });
-            let list = compare(&json!({ "features": [] }), Some(&signs), &roads, poses).unwrap();
+            let list = compare(&json!({ "features": [] }), Some(&signs), None, &roads, poses).unwrap();
             let features = list["features"].as_array().unwrap().iter().map(|f| &f["properties"]);
             features.map(|p| (p["class"].as_str().unwrap().to_owned(), p["osm_way"].as_i64())).collect()
         };
@@ -260,5 +501,53 @@ mod tests {
         // Turning off right after the sign, nobody knows which road it is for.
         assert_eq!(list(&[sign("maxspeed:70", 100.0)], &drive(105.0)), []);
         assert_eq!(list(&[sign("maxspeed:70", 100.0)], &drive(1e9)), [("maxspeed:70".to_owned(), Some(1))]);
+    }
+
+    #[test]
+    fn filters_implausible_signs_and_warning_stacks() {
+        assert!(is_plausible_sign(&json!({ "score": 0.9, "height_m": 2.8, "size_m": [0.9, 0.85] })));
+        assert!(!is_plausible_sign(&json!({ "score": 0.65, "height_m": 2.8, "size_m": [0.9, 0.85] })));
+        assert!(!is_plausible_sign(&json!({ "score": 0.95, "height_m": -0.3, "size_m": [0.7, 0.7] })));
+        assert!(!is_plausible_sign(&json!({ "score": 0.95, "height_m": 8.7, "size_m": [0.9, 0.9] })));
+        assert!(!is_plausible_sign(&json!({ "score": 0.95, "height_m": 1.0, "size_m": [0.34, 0.37] })));
+        assert!(!is_plausible_sign(&json!({ "score": 0.95, "height_m": 5.1, "size_m": [1.07, 1.67] })));
+
+        let warnings = BTreeMap::from([(1000, vec![[200.0, 200.0, 60.0, 60.0]])]);
+        assert!(stacked_with_warning(&[(1000, [200.0, 130.0, 60.0, 60.0])], &warnings));
+        assert!(stacked_with_warning(&[(1000, [200.0, 280.0, 60.0, 60.0])], &warnings));
+        assert!(!stacked_with_warning(&[(1000, [400.0, 130.0, 60.0, 60.0])], &warnings));
+    }
+
+    #[test]
+    fn detects_white_distance_plate_but_not_blue_sign_or_sky() {
+        let box_ = [100.0, 100.0, 60.0, 60.0];
+        let mut with_plate = RgbImage::from_pixel(300, 300, image::Rgb([70, 80, 65]));
+        for y in 164..188 {
+            for x in 102..158 {
+                with_plate.put_pixel(x, y, image::Rgb([220, 222, 218]));
+            }
+        }
+        assert!(has_distance_plate(&with_plate, box_));
+
+        // A blue round mandatory sign below a give-way sign is not a distance plate.
+        let mut with_blue = RgbImage::from_pixel(300, 300, image::Rgb([70, 80, 65]));
+        for y in 164..195 {
+            for x in 102..158 {
+                with_blue.put_pixel(x, y, image::Rgb([60, 110, 190]));
+            }
+        }
+        assert!(!has_distance_plate(&with_blue, box_));
+
+        // Uniform bright overcast sky behind a pole is not a distance plate.
+        let mut sky = RgbImage::from_pixel(300, 300, image::Rgb([195, 198, 200]));
+        for y in 160..220 {
+            sky.put_pixel(130, y, image::Rgb([90, 90, 90]));
+        }
+        for y in 190..300 {
+            for x in 0..300 {
+                sky.put_pixel(x, y, image::Rgb([60, 75, 55]));
+            }
+        }
+        assert!(!has_distance_plate(&sky, box_));
     }
 }

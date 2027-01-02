@@ -500,6 +500,7 @@ fn main() -> Result<()> {
             let list = compare::compare(
                 &read(&markings)?,
                 signs.as_ref(),
+                Some(&video),
                 &Roads::load(&roads)?,
                 &video::read_track(&video)?,
             )?;
