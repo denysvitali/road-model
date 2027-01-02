@@ -180,17 +180,17 @@ The last column follows the order of the three estimates, starting with the defa
 
 | Frames | Raw exact | Smoothed exact | `--beyond-dashes` exact | [`--image-dashes`](#dashes-in-the-original-image) exact | Within one, default / beyond / image |
 | --- | --- | --- | --- | --- | --- |
-| Drives 1–7, all 10,908 | 70.7 % | 79.6 % | 83.1 % | 81.8 % | 93.1 / 96.9 / 94.9 % |
-| Of those, 370 on reserved stretches | 63.0 % | **70.3 %** | 63.0 % | **70.3 %** | 94.6 / 96.8 / 94.6 % |
-| Drive 1, motorway with 2 | 45 % | 55 % | 89 % | 71 % | 99 / 100 / 99 % |
-| Drive 1, motorway with 3 | 56 % | 69 % | 86 % | 82 % | 93 / 100 / 100 % |
-| Drive 1, motorway with 4 | 8 % | 7 % | 15 % | 8 % | 24 / 82 / 44 % |
+| Drives 1–7, all 10,908 | 71.0 % | 80.0 % | 82.8 % | 82.0 % | 92.9 / 96.5 / 94.7 % |
+| Of those, 370 on reserved stretches | 61.9 % | **70.5 %** | 63.2 % | **70.5 %** | 94.6 / 96.8 / 94.6 % |
+| Drive 1, motorway with 2 | 47 % | 61 % | 77 % | 71 % | 94 / 89 / 99 % |
+| Drive 1, motorway with 3 | 56 % | 70 % | 87 % | 82 % | 93 / 100 / 100 % |
+| Drive 1, motorway with 4 | 8 % | 7 % | 15 % | 8 % | 24 / 83 / 44 % |
 | Drive 1, motorway with 5 | 7 % | 9 % | 9 % | 9 % | 12 / 78 / 38 % |
-| Drive 2, motorway with 3 | 86 % | 95 % | 96 % | 95 % | 100 / 100 / 100 % |
+| Drive 2, motorway with 3 | 87 % | 95 % | 96 % | 95 % | 100 / 100 / 100 % |
 | Drive 4, motorway with 2 | 87 % | 94 % | 94 % | 94 % | 100 / 100 / 100 % |
 | Drive 4, motorway with 3 | 57 % | 78 % | 78 % | 78 % | 100 / 100 / 100 % |
-| Drive 5, main road with 2 | 76 % | 90 % | 90 % | 90 % | 100 / 100 / 100 % |
-| Drive 7, main road with 2 | 82 % | 94 % | 94 % | 94 % | 100 / 100 / 100 % |
+| Drive 5, main road with 2 | 76 % | 98 % | 98 % | 98 % | 100 / 100 / 100 % |
+| Drive 7, main road with 2 | 83 % | 94 % | 94 % | 94 % | 100 / 100 / 100 % |
 
 **Why the checks stay opt-in.** The seven drives include roads used to develop the rules. On the reserved stretches `--beyond-dashes` fell from 260 to 233 exact matches out of 370, even though the number within one rose from 350 to 358. The image check tied the default on both measures and needs another video pass. These stretches were set aside for signs and paint. Lane references come from OpenStreetMap.
 
@@ -201,11 +201,11 @@ mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings
 mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson --smooth --labels labels.json --beyond-dashes
 ```
 
-Across the full drives, bounding motorway counts by local carriageway edge lanes (100 m+ solid white outside, 1.5–8 m dashed divider inside) raised raw exact matches from 7,522 to 7,716 (+194) and smoothed exact matches from 8,667 to 8,685 (+18: drive 4 gained 10 and drive 2 gained 8, with no regressions on other drives). Drive 4 two-lane motorways rose from 81 to 87 % raw (93 to 94 % smoothed) and three-lane motorways from 51 to 57 % raw (78 % smoothed). Reserved stretches (260/370), drive 8 (113/225) and drive 9 (187/229) stayed unchanged. Counting beyond dashes rose to 9,060 (+18) and the image check to 8,924 (+18).
+Skipping out-of-range lateral bins in `tilt()` ([lanes.rs](../src/lanes.rs)) instead of clamping them into the edge bins stopped tight bends and wide roads from biasing pitch to the wrong sign. On drive 4 hairpins (797–845 s) exact matches jumped from 28 to 66 % raw (8 → 19 of 29) and from 41 to 100 % smoothed (12 → 29 of 29). Across drives 1–7, raw exact matches rose from 7,716 to 7,748 (+32), smoothed default from 8,685 to 8,726 (+41, reaching 80.0 %: drive 1 +33, drive 4 +17, drive 5 +12, drive 3 +2, drive 7 +1, drive 2 -21, drive 6 -3), `--image-dashes` from 8,924 to 8,949 (+25), and reserved stretches from 260 to 261/370 (70.5 %). Raw matches also rose on drive 8 (81 → 84/225, smoothed 113/225) and drive 9 (169 → 170/229, smoothed 187/229).
 
 Percentages by road are rounded. Smoothing can erase short changes. On drive 4 it missed all 21 frames on single-lane motorway ramps, down from four right with the raw counts. On drive 6 three-lane motorways scored 44 % (12/27) smoothed.
 
-Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,223 wrong including 85 missing predictions. The image check got 1,984 wrong including 85 missing. With `--beyond-dashes` 1,848 were wrong including 82 missing. Across all positioned frames 307 lack a prediction by default or with the image check and 304 with `--beyond-dashes`. The last two lines of `evaluate-lanes` report both totals.
+Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,182 wrong including 100 missing predictions. The image check got 1,959 wrong including 100 missing. With `--beyond-dashes` 1,879 were wrong including 81 missing. The last two lines of `evaluate-lanes` report both totals.
 
 On drive 4 at 797–845 s, we also tested tracking `Paint::Hatch` in [lanes.rs](../src/lanes.rs) to exclude hatched medians from being counted as lanes and infer an oncoming lane beyond them. That fixed the 801–804 s overcounts (3 → 2) and raised drive 4 raw matches by 11, but did not keep the oncoming lane through the tight bends at 807–813 s and 818–828 s where the car's left line drops out, and guessing beyond left hatching overcounted junction splits on drive 2 (358–382 s). It was not kept.
 

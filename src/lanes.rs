@@ -316,7 +316,10 @@ fn tilt(paint: &[Paint], aside: impl Fn(Point) -> Option<(f64, f64)>) -> Tilt {
         for (place, aside, (sin, cos)) in &places {
             let real = tilt.real(*place);
             let aside = aside + (real[0] - place[0]) * cos - (real[1] - place[1]) * sin;
-            let at = ((aside + HALF) / BIN).clamp(0.0, 2.0 * HALF / BIN);
+            let at = (aside + HALF) / BIN;
+            if !(0.0..2.0 * HALF / BIN).contains(&at) {
+                continue;
+            }
             bins[at as usize] += 1.0 - at.fract();
             bins[at as usize + 1] += at.fract();
         }
@@ -1062,6 +1065,13 @@ mod tests {
             .collect();
         let found = tilt(&paint, |[right, _]| Some((right, 0.0)));
         assert!((found.turn - lean.turn).abs() < 0.003 && (found.pitch - lean.pitch).abs() < 0.0008, "{found:?}");
+        // Paint outside ±HALF in a tight bend must not pile up in the edge bin and pull pitch away.
+        let bend = tilt(&paint, |[right, forward]| {
+            let turned = (forward / 35.0).min(0.8);
+            let shifted = right - forward * forward / 70.0;
+            Some((shifted, turned))
+        });
+        assert!(bend.pitch > 0.0, "expected positive pitch in bend, got {bend:?}");
     }
 
     #[test]

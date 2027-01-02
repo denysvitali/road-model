@@ -1,5 +1,21 @@
 # Progress
 
+## 2 January 2027 — Fix tight-bend tilt estimation in `lanes.rs`
+
+Stopped `tilt()` in [lanes.rs](src/lanes.rs) from clamping out-of-range lateral paint (`|aside| >= 13 m`) into the edge histogram bins. Previously, maximizing `sum(b^2)` rewarded pushing curved-road paint past `-13 m` into bin `0`, pegging `pitch` to `-0.006` (the wrong sign) and creating multi-metre lateral sawtooth drift that broke lines in tight bends.
+
+| Exact lane counts | Before | After |
+| --- | ---: | ---: |
+| Drive 4 hairpins (797–845 s, 29 frames) | 28% raw / 41% sm | **66% raw / 100% sm (29/29)** |
+| Drives 1–7 raw, 10,908 scored frames | 70.7% (7,716) | **71.0%** (7,748, +32) |
+| Drives 1–7 smoothed, 10,908 scored frames | 79.6% (8,685) | **80.0%** (8,726, +41) |
+| Drives 1–7 with `--image-dashes` | 81.8% (8,924) | **82.0%** (8,949, +25) |
+| Reserved stretches, 370 frames | 70.3% (260) | **70.5%** (261, +1) |
+| Drive 8, 225 frames | 36.0% raw / 50.2% sm | **37.3% raw** (84) / 50.2% sm (113) |
+| Drive 9, 229 frames | 73.8% raw / 81.7% sm | **74.2% raw** (170) / 81.7% sm (187) |
+
+Default errors fell from 2,223 to **2,182**.
+
 ## 1 January 2027 — Segmentation 57-view regression investigation and training mask fixes
 
 Investigated why the 57-view segmentation run regressed on signs and bollards using an 11-view internal development split across drives 2, 4 and 6 (since `data/drive6/segments/test` has no bollards or parking), without peeking at test sets:
