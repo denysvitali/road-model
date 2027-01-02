@@ -43,12 +43,15 @@ struct Path {
 struct LanePath {
     path: Path,
     half_width: f64,
+    long: bool,
+    left_solid: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Stripe {
     Edge,
     Solid,
+    Yellow,
     Divider,
     LongDivider,
     Other,
@@ -56,7 +59,7 @@ enum Stripe {
 
 impl Stripe {
     fn is_solid(self) -> bool {
-        matches!(self, Self::Edge | Self::Solid)
+        matches!(self, Self::Edge | Self::Solid | Self::Yellow)
     }
 
     fn is_divider(self) -> bool {
@@ -65,7 +68,10 @@ impl Stripe {
 
     fn from_properties(p: &Value) -> Self {
         if p["pattern"] == "solid" {
-            if p["colour"] != "yellow" && p["length_m"].as_f64().is_some_and(|l| l >= EDGE) {
+            if p["colour"] == "yellow" {
+                return Self::Yellow;
+            }
+            if p["length_m"].as_f64().is_some_and(|l| l >= EDGE) {
                 return Self::Edge;
             }
             return Self::Solid;
@@ -114,8 +120,10 @@ pub fn estimate(json: &Value, poses: &[Pose], check: Check<'_>) -> Result<Vec<Es
     let lanes = features.iter().filter(|f| f["properties"]["kind"] == "lane");
     let lanes = lanes.map(|f| {
         let path = read(f, poses, &driven).context("lane without line, time or length")?;
-        let half_width = f["properties"]["width_m"].as_f64().unwrap_or(3.75) / 2.0;
-        Ok(LanePath { path, half_width })
+        let p = &f["properties"];
+        let half_width = p["width_m"].as_f64().unwrap_or(3.75) / 2.0;
+        let long = path.half * 2.0 >= EDGE;
+        Ok(LanePath { path, half_width, long, left_solid: p["left"] == "solid" })
     });
     let lanes = lanes.collect::<Result<Vec<_>>>()?;
     let lines: Vec<_> = features
@@ -138,7 +146,9 @@ pub fn estimate(json: &Value, poses: &[Pose], check: Check<'_>) -> Result<Vec<Es
                     lines.iter().filter_map(|(line, stripe)| Some((beside(line, pose, *driven)?, *stripe))).collect();
                 let here: Vec<_> = lanes
                     .iter()
-                    .filter_map(|lane| Some((beside(&lane.path, pose, *driven)?, lane.half_width)))
+                    .filter_map(|lane| {
+                        Some((beside(&lane.path, pose, *driven)?, lane.half_width, lane.long, lane.left_solid))
+                    })
                     .collect();
                 carriageway_lanes(&here, &stripes)
             } else {
@@ -226,20 +236,25 @@ fn smooth(frames: &mut [Estimate], driven: &[f64], poses: &[Pose], spans: &[Span
 
 /// Count distinct lanes within the local motorway carriageway, ignoring lanes beyond
 /// a long solid white edge that bounds a lane with a dashed divider on the inside.
-fn carriageway_lanes(here: &[(f64, f64)], stripes: &[(f64, Stripe)]) -> usize {
+fn carriageway_lanes(here: &[(f64, f64, bool, bool)], stripes: &[(f64, Stripe)]) -> usize {
     let has =
         |at: f64, want: fn(Stripe) -> bool| stripes.iter().any(|&(sx, kind)| want(kind) && (sx - at).abs() <= 0.7);
     let left_edge = here
         .iter()
-        .filter(|&&(x, hw)| x <= 1.5 && has(x - hw, |s| s == Stripe::Edge) && has(x + hw, Stripe::is_divider))
-        .map(|&(x, hw)| x - hw)
+        .filter(|&&(x, hw, long, ls)| {
+            x <= 1.5
+                && has(x + hw, Stripe::is_divider)
+                && (has(x - hw, |s| s == Stripe::Edge)
+                    || (long && ls && !has(x - hw, |s| s.is_divider() || s == Stripe::Yellow)))
+        })
+        .map(|&(x, hw, ..)| x - hw)
         .fold(f64::NEG_INFINITY, f64::max);
     let right_edge = here
         .iter()
-        .filter(|&&(x, hw)| x >= -1.5 && has(x - hw, Stripe::is_divider) && has(x + hw, |s| s == Stripe::Edge))
-        .map(|&(x, hw)| x + hw)
+        .filter(|&&(x, hw, ..)| x >= -1.5 && has(x - hw, Stripe::is_divider) && has(x + hw, |s| s == Stripe::Edge))
+        .map(|&(x, hw, ..)| x + hw)
         .fold(f64::INFINITY, f64::min);
-    let mut xs: Vec<f64> = here.iter().map(|&(x, _)| x).filter(|&x| x >= left_edge && x <= right_edge).collect();
+    let mut xs: Vec<f64> = here.iter().map(|&(x, ..)| x).filter(|&x| x >= left_edge && x <= right_edge).collect();
     distinct_lanes(&mut xs)
 }
 
@@ -464,18 +479,31 @@ mod tests {
 
     #[test]
     fn carriageway_edges_exclude_oncoming_and_shoulder_lanes() {
-        use Stripe::{Divider, Edge, LongDivider, Solid};
+        use Stripe::{Divider, Edge, LongDivider, Other, Yellow};
+        let lp = |x, hw, long, ls| (x, hw, long, ls);
         // Two-lane motorway with an oncoming lane beyond the left solid white edge
         // and a hard shoulder beyond the right solid white edge.
-        let lanes = [(-7.5, 1.9), (-3.75, 1.9), (0.0, 1.9), (3.75, 1.9)];
+        let lanes = [
+            lp(-7.5, 1.9, true, false),
+            lp(-3.75, 1.9, true, true),
+            lp(0.0, 1.9, true, false),
+            lp(3.75, 1.9, true, true),
+        ];
         let stripes = [(-5.6, Edge), (-1.9, LongDivider), (1.9, Edge)];
         assert_eq!(carriageway_lanes(&lanes, &stripes), 2);
+        // Brief marking break (Stripe::Other, e.g. metal guardrail) along a long left carriageway
+        // edge lane still excludes the oncoming lane when a motorway divider bounds its inside.
+        let broken = [(-5.6, Other), (-1.9, LongDivider), (1.9, Edge)];
+        assert_eq!(carriageway_lanes(&lanes, &broken), 2);
+        // Without a motorway divider on the inside, do not clip a real lane to the left.
+        let non_divider = [(-5.6, Other), (-1.9, Other), (1.9, Edge)];
+        assert_eq!(carriageway_lanes(&lanes, &non_divider), 4);
         // Roadworks solid yellow edge and solid interior lines must not clip interior lanes.
-        let work_lanes = [(0.0, 1.7), (3.4, 1.7), (6.8, 1.7)];
-        let work_stripes = [(-1.7, Solid), (1.7, Edge), (5.1, Edge)];
+        let work_lanes = [lp(0.0, 1.7, true, true), lp(3.4, 1.7, true, true), lp(6.8, 1.7, true, true)];
+        let work_stripes = [(-1.7, Yellow), (1.7, Edge), (5.1, Edge)];
         assert_eq!(carriageway_lanes(&work_lanes, &work_stripes), 3);
         // Auxiliary lane beyond a dashed divider on the right is kept.
-        let aux_lanes = [(-3.75, 1.9), (0.0, 1.9), (3.75, 1.9)];
+        let aux_lanes = [lp(-3.75, 1.9, true, true), lp(0.0, 1.9, true, false), lp(3.75, 1.9, true, false)];
         let aux_stripes = [(-5.6, Edge), (-1.9, Divider), (1.9, Divider), (5.6, Edge)];
         assert_eq!(carriageway_lanes(&aux_lanes, &aux_stripes), 3);
     }

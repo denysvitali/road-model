@@ -1,5 +1,11 @@
 # Progress
 
+## 2 January 2027 — Long-lane fallback for broken left motorway edges
+
+In [lane_count.rs](src/lane_count.rs), allowed a 100 m+ motorway lane with `left: solid` and a local motorway dashed divider on its inside to bound the left carriageway edge even when a brief marking glitch (e.g. a metal guardrail splitting the solid white line) breaks the edge marking, provided no dashed divider or yellow roadworks line is present there. Kept the right edge on local `Stripe::Edge` only so right-hand auxiliary and climbing lanes are never clipped.
+
+Across drives 1–7, raw exact matches rose from 7,748 to **7,830 (71.8%, +82)**, smoothed default from 8,732 to **8,766 (80.4%, +34)** (errors `2,176 → 2,142`; drive 4 reached **90.0%** exact: motorway 2 `94% → 95%`, motorway 3 `78% → 79%`), `--image-dashes` from 8,955 to **8,989 (82.4%, +34)**, and `--beyond-dashes` from 9,029 to **9,063 (83.1%, +34)**, with zero regressions on any drive, reserved stretches (`261/370`), drive 8 (`113/225`), or drive 9 (`187/229`).
+
 ## 2 January 2027 — Reduce learned sign depth outliers
 
 Investigated why the previous `data/depth.model` blew up held-out 90th-percentile depth gaps (`16.43 → 19.35 m`) and degraded village/city/rural drives using 5-fold leave-one-drive-out (LODO) CV over 557 development pairs across drives 1–5 (outside reserved stretches). Found four root causes: (1) unregularized bias drifted to `+0.10` because motorway tracks made up ~90% of observations and `found.std / z` downweighted close urban views; (2) linear `(up - 1.5)` extrapolated upward on low-mounted signs (bollards, roadworks tripods); (3) aspect ratio inflated oblique views of fixed-shape signs (circles, triangles, octagons, square crossings) and pixel `scale` broke far-vs-near consistency; and (4) symmetric log-space loss under-penalized depth overestimation compared to underestimation in metres.

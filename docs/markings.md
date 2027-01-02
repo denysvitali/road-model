@@ -164,7 +164,7 @@ mise exec -- cargo run --release -- track drive.mp4 track.geojson --markings mar
 mise exec -- cargo run --release -- evaluate-lanes drive.mp4 roads.json markings.geojson --smooth
 ```
 
-At 22 m/s or faster, ignore lanes outside the local carriageway: a lane bounded locally by a long (100 m+) solid white line on the outside and a dashed divider (1.5–8 m dashes, 5–60 m gaps, period at least 10 m) on the inside marks the carriageway edge, so oncoming carriageways across the median and hard shoulders beyond the outer edge are not counted. Merge overlapping lane centrelines within 1.8 m so duplicate lanes from roadworks or bridged pieces count once, and check the width between lines at least 40 m long on opposite sides of the car. Round the width to the nearest number of 3.75 m lanes. Require at least two lanes averaging 3.4–4.05 m each. Take the narrowest such span between solid lines as the road. Without a solid pair, a span only sets a lower bound since lanes can continue beyond the dashes. Applying the 1.8 m merge below 22 m/s hurt narrow city streets where an unpainted lane was guessed at 3.25 m (losing 44 frames on drive 8), so it stays motorway-only.
+At 22 m/s or faster, ignore lanes outside the local carriageway: a lane bounded locally by a long (100 m+) solid white line on the outside and a dashed divider (1.5–8 m dashes, 5–60 m gaps, period at least 10 m) on the inside marks the carriageway edge, so oncoming carriageways across the median and hard shoulders beyond the outer edge are not counted. On the left carriageway edge, a 100 m+ lane with `left: solid` and a local motorway dashed divider on its inside also bounds the carriageway when a brief marking break (such as a metal guardrail glare reflection) splits the solid edge marking, provided no dashed divider or yellow roadworks line is present there. Merge overlapping lane centrelines within 1.8 m so duplicate lanes from roadworks or bridged pieces count once, and check the width between lines at least 40 m long on opposite sides of the car. Round the width to the nearest number of 3.75 m lanes. Require at least two lanes averaging 3.4–4.05 m each. Take the narrowest such span between solid lines as the road. Without a solid pair, a span only sets a lower bound since lanes can continue beyond the dashes. Applying the 1.8 m merge below 22 m/s hurt narrow city streets where an unpainted lane was guessed at 3.25 m (losing 44 frames on drive 8), so it stays motorway-only.
 
 **Experimental lanes beyond dashes**
 
@@ -180,15 +180,15 @@ The last column follows the order of the three estimates, starting with the defa
 
 | Frames | Raw exact | Smoothed exact | `--beyond-dashes` exact | [`--image-dashes`](#dashes-in-the-original-image) exact | Within one, default / beyond / image |
 | --- | --- | --- | --- | --- | --- |
-| Drives 1–7, all 10,908 | 71.0 % | 80.1 % | 82.8 % | 82.1 % | 93.1 / 96.5 / 94.9 % |
+| Drives 1–7, all 10,908 | 71.8 % | 80.4 % | 83.1 % | 82.4 % | 93.1 / 96.5 / 94.9 % |
 | Of those, 370 on reserved stretches | 61.9 % | **70.5 %** | 63.2 % | **70.5 %** | 94.6 / 96.8 / 94.6 % |
-| Drive 1, motorway with 2 | 47 % | 61 % | 77 % | 71 % | 94 / 89 / 99 % |
+| Drive 1, motorway with 2 | 47 % | 63 % | 77 % | 71 % | 99 / 89 / 99 % |
 | Drive 1, motorway with 3 | 56 % | 70 % | 87 % | 82 % | 93 / 100 / 100 % |
 | Drive 1, motorway with 4 | 8 % | 7 % | 15 % | 8 % | 24 / 83 / 44 % |
 | Drive 1, motorway with 5 | 7 % | 9 % | 9 % | 9 % | 12 / 78 / 38 % |
 | Drive 2, motorway with 3 | 87 % | 95 % | 96 % | 95 % | 100 / 100 / 100 % |
-| Drive 4, motorway with 2 | 87 % | 94 % | 94 % | 94 % | 100 / 100 / 100 % |
-| Drive 4, motorway with 3 | 57 % | 78 % | 78 % | 78 % | 100 / 100 / 100 % |
+| Drive 4, motorway with 2 | 87 % | 95 % | 95 % | 95 % | 100 / 100 / 100 % |
+| Drive 4, motorway with 3 | 57 % | 79 % | 79 % | 79 % | 100 / 100 / 100 % |
 | Drive 5, main road with 2 | 76 % | 98 % | 98 % | 98 % | 100 / 100 / 100 % |
 | Drive 7, main road with 2 | 83 % | 94 % | 94 % | 94 % | 100 / 100 / 100 % |
 
@@ -207,7 +207,7 @@ Percentages by road are rounded. Smoothing can erase short changes. On drive 4 i
 
 Allowing motorway frames (`>= 22 m/s`) with fewer than three local votes to fall back to an agreed `FAR` stretch recovered 17 glare-dropout predictions (`miss` 100 → 83), raising drives 1–7 smoothed default from 8,726 to 8,732 (80.1 %, within-one 10,137 → 10,154) and `--image-dashes` from 8,949 to 8,955 (82.1 %) with zero regressions on reserved stretches (261/370), drive 8 (113/225), or drive 9 (187/229). Filtering slow-road (`< 22 m/s`) votes by heading difference (`< 45°`) gained 10 frames on drives 1–7 and 3 on reserved stretches (264/370), but lost 3 frames on city turns in drive 8 (113 → 110) and was not kept.
 
-Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,176 wrong including 83 missing predictions. The image check got 1,953 wrong including 83 missing. With `--beyond-dashes` 1,879 were wrong including 81 missing. The last two lines of `evaluate-lanes` report both totals.
+Across drives 1–7, 500 of 11,408 positioned frames lack a usable reference. Of the remaining 10,908 frames the default estimate got 2,142 wrong including 83 missing predictions. The image check got 1,919 wrong including 83 missing. With `--beyond-dashes` 1,845 were wrong including 81 missing. The last two lines of `evaluate-lanes` report both totals.
 
 On drive 4 at 797–845 s, we also tested tracking `Paint::Hatch` in [lanes.rs](../src/lanes.rs) to exclude hatched medians from being counted as lanes and infer an oncoming lane beyond them. That fixed the 801–804 s overcounts (3 → 2) and raised drive 4 raw matches by 11, but did not keep the oncoming lane through the tight bends at 807–813 s and 818–828 s where the car's left line drops out, and guessing beyond left hatching overcounted junction splits on drive 2 (358–382 s). It was not kept.
 
